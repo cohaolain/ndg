@@ -251,10 +251,32 @@ python3 tooling/builds/ndgbuild.py zips dist         # NDG-<ver>.zip, checked (s
 - [`features/can-tx/3D-HIGH-TX.md`](features/can-tx/3D-HIGH-TX.md): how the 3D-High transmit theory was derived.
 
 ## Credits
-Launchers: [SINON](https://gitlab.com/lu.cy/sinon) (lu.cy), [SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE) (nickles-lee),
-[usb2root](https://github.com/CloudPapi/gen5w-s5w_l-usb2root) (CloudPapi). Built on public work by others on the same platform: MurzzZ (`gen5w_l-s5w_l`, native wireless AA design), Fidel10
-(`ioniq5-gen5w-car-tweaks`), nickles-lee (`hkg_SCOURGE`), LocalPaperAI (`ioniq6-carplay`), JaredReabow
-(`ioniq-5-Reverse-Engineering`, VM harness), commaai (`opendbc`, CAN signal names).
+
+This project stands on the shoulders of several excellent open-source projects and
+reverse-engineering efforts. The links below are attribution and research references,
+not endorsements or claims of affiliation.
+
+### Launchers and related tools
+
+- [SINON](https://gitlab.com/lu.cy/sinon) — launcher and payload ideas (lu.cy).
+- [SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE) — launcher and platform tooling (nickles-lee).
+- [usb2root](https://github.com/CloudPapi/gen5w-s5w_l-usb2root) — USB workflow reference (CloudPapi).
+
+### Gen5W research and protocol references
+
+- [gen5w_l-s5w_l](https://github.com/MurzzZ/gen5w_l-s5w_l) — native wireless Android Auto research (MurzzZ).
+- [ioniq5-gen5w-car-tweaks](https://github.com/Fidel10/ioniq5-gen5w-car-tweaks) — transport and EV-data research (Fidel10).
+- [ioniq6-carplay](https://github.com/LocalPaperAI/ioniq6-carplay) — sibling-platform CarPlay research (LocalPaperAI).
+- [ioniq-5-Reverse-Engineering](https://github.com/JaredReabow/ioniq-5-Reverse-Engineering) — VM and reverse-engineering tooling (JaredReabow).
+- [opendbc](https://github.com/commaai/opendbc) — public CAN signal references (commaai).
+- [HMG-API](https://github.com/Open-HMG/HMG-API) — Android Auto EV-model research (Open-HMG).
+
+### Bundled third-party components
+
+The bundled [BusyBox](third_party/), Dropbear, and tcpdump/libpcap components retain
+their upstream licences. Their notices and source references are kept under
+[`third_party/`](third_party/); they are not relicensed by NDG.
 
 ## Licence
-Our code: see [`LICENSE`](LICENSE). Third-party tools keep their own licences (see `third_party/`).
+NDG source is licensed under the [GNU General Public License, version 3 or later](LICENSE.md).
+Third-party components retain their own licences as described above.
