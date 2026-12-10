@@ -1,0 +1,23 @@
+# Launchers: starting NDG from other jailbreaks
+
+NDG's entry point is `payload.sh` at the stick root, which is what **SINON** runs. Two other S5W_L jailbreaks start scripts
+differently; these files bridge them. NDG records which launcher started it (`LAUNCHER=` in `/tmp/.ndg_car.conf`,
+`launcher:` in `session.log`) and hides SINON-only tweaks when SINON is not installed.
+
+| Jailbreak | For which head units (their own docs) | What it runs | NDG file | Status with NDG |
+|---|---|---|---|---|
+| SINON | UNECE `S5W_L` (tested: Inster, 260128) | `payload.sh` (stick root), at boot / plug | – | the reference launcher, used on the car |
+| SCOURGE | Ioniq 5 260128 validated (initial root needs a Pi in USB-gadget mode); EV6 260128 work in progress; non-UNECE | `run_stuff.sh` (stick root), early boot, once per boot per content (md5-gated), **synchronously** | `run_stuff.sh` (shipped at the stick root) | contract checked against SCOURGE's loader source; never run on a car |
+| usb2root | Ioniq 5 260128 (non-UNECE); the `TER` VarUpgrade path is absent on UNECE units | your `poc.sh` `payload()`, encrypted into `VarUpgrade`, when the stick is plugged in | `launchers/usb2root-payload.sh` (paste into `payload()`) | checked against usb2root's `poc.sh`; never run on a car |
+
+## Notes per launcher
+- **SCOURGE** runs `run_stuff.sh` in the foreground and logs its output to `/rw_data`, so NDG's launcher returns at once
+  and starts NDG detached. At early boot SCOURGE may find the stick before the car has mounted it: it mounts it itself
+  (`/run/initial_root_usb`) and unmounts it when `run_stuff.sh` returns, and its md5 gate will not run us again from the
+  car's mount. The launcher then waits (detached, up to 6 min) for the car to mount the same stick (same `NDG_VER`) and
+  starts NDG from there; the start-up notice may already be up by then. SCOURGE ships its own disclaimer auto-accept
+  and Wi-Fi/SSH packages: if those are installed, leave NDG's start-up confirm and SSH off to avoid two of each.
+- **usb2root** runs on plug-in, from the car's own mount, so the start-up notice may already be up. Its bootstrap copies
+  `poc.sh` to `/rw_data/om/boot.sh` (usb2root's design, not NDG's); NDG itself writes nothing persistent.
+
+All three run NDG as root with the same RAM-only behaviour.

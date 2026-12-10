@@ -1,0 +1,44 @@
+# NDG repository = this working folder. Everything private, vendor-derived or built stays out (checked by
+# tooling/public/check_public.py, which also runs as the pre-commit hook: tooling/public/install-hooks.sh).
+
+# --- private / personal ---
+tooling/private/
+ndg-private.conf
+ndg-settings.conf
+AGENTS.md
+AGENT-BRIEF-*.md
+WORK-TRACKER.md
+INDEX.md
+tmp/
+
+# --- built binaries + archives (CI builds them from source: third_party/build-all.sh) ---
+tooling/bin/*
+!tooling/bin/README.md
+tooling/builds/out/
+out/
+dist/
+*.o
+*.so
+*.zip
+*.tgz
+
+# --- vendor-derived or superseded ---
+tooling/qml_debug_rows.patch
+tooling/modules/attic/
+hidden-widgets/*.csv
+hidden-widgets/*.embedded-original
+hidden-widgets/ui-styles/*_sheet.png
+# Wi-Fi page captures can show nearby / home network names
+tooling/evidence/*wifi*
+tooling/modules/*/img/*wifi*
+
+# --- car output / caches ---
+NET_*/
+RESULT_*/
+/logs/
+/recordings/
+__pycache__/
+*.pyc
+*.wav
+*.pcap
+*.log

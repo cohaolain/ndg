@@ -1,0 +1,118 @@
+# Short list labels for the CAN Explorer (the "best guess" column, <= ~40 chars). TAB-separated: bus id label.
+# Confidence comes from CAN-INVENTORY.md; full text of every candidate stays in the detail view.
+# IDs not listed here get an automatic label (ours > vendor-2D > TmsRemoteApp > opendbc INFERRED).
+0	0x0B3	Wake/NM-style burst (unknown)
+0	0x0E8	EV/HU status (unknown)
+0	0x126	Status (unknown)
+0	0x12A	GW_USM_PE_05 rear-seat reminder
+0	0x12B	GW_USM_PE_06 rest mode setting
+0	0x12C	USM/ISLA status (N-mode)
+0	0x12D	USM/settings (unknown)
+0	0x131	DATC set-point display
+0	0x132	DATC_PE_03 climate state + blower
+0	0x133	DATC_PE_04 rear/AQS flags
+0	0x134	DATC_PE_05 panel/seat display
+0	0x135	DATC battery chiller power
+0	0x136	AVM_HU_PE_01 or BAT_01 (ambiguous)
+0	0x138	GW_*_PE multiplexed status
+0	0x157	Traffic-sign speed limit
+0	0x158	GW_CLU_PE (range mirror)
+0	0x15C	GW_HU_PE_13 12 V batt alert
+0	0x15D	GW_HU_PE_00 doors
+0	0x15E	GW_HU_PE_01 body status
+0	0x164	LDC 12 V charging flag
+0	0x165	GW_*_PE (unknown)
+0	0x166	GW_*_PE (unknown)
+0	0x167	GW_WARNING_PE_01 PAS/LKAS warn
+0	0x169	GW_CHASSIS_PE_1
+0	0x16A	GW_IPM_PE_1 lamps/IPM
+0	0x16D	HU-PE status (unknown)
+0	0x17A	GW_USM (unknown)
+0	0x17B	Config/version-like (unknown)
+0	0x17D	Config/version-like (unknown)
+0	0x17F	GW_HU_PE_06 doors/windows/fob
+0	0x18A	Camera/AVM-related? (unknown)
+0	0x18B	Camera/AVM-related? (unknown)
+0	0x19E	GW_HU_PE_08 seat heat/vent
+0	0x19F	GW_HU_PE_09 12 V battery SoC
+0	0x1A0	GW_HU_PE_10 windows
+0	0x1AB	VCU->HU ready / DTE-calc flags
+0	0x1B1	DATC PTC status?
+0	0x1BB	Telematics (all FF)
+0	0x1BC	Telematics (unknown)
+0	0x1CE	Telematics (unknown)
+0	0x1D0	VCU->HU ready (alt)
+0	0x1D4	CLU_HU_PE cluster USM settings
+0	0x1D5	Constants/version-like (unknown)
+0	0x1DA	CLU_HU_PE_02 avg consumption
+0	0x1DF	Outside temperature
+0	0x2E7	Telematics (unknown)
+0	0x515	ASCII identifier 1 (VIN-like)
+0	0x516	ASCII identifier 2 (VIN-like)
+0	0x517	ASCII identifier 3 (VIN-like)
+0	0x531	DATC ambient (B0 unused; B6?)
+0	0x55A	HU/AVM status echo?
+0	0x55B	GW_EV_P_01 VCMS/V2X status
+0	0x55C	GW_EV_P_02 OBC status
+0	0x55D	GW_EV_P_03 display SoC
+0	0x55E	GW_EV_P_04 charge targets/time
+0	0x56A	GW_EV_P_05 LDC/A-C power, range
+0	0x56B	GW_EV_P_06 PTC heater power
+0	0x56C	GW_EV_P_07 departure schedule
+0	0x56D	GW_EV_P_08 capacity + times
+0	0x56E	GW_CLU_P speed + odometer
+0	0x56F	Energy counters (Wh)
+0	0x57D	GW_EV_P_10 motor kW + schedule
+0	0x57E	Battery heater / V2L
+1	0x109	10 ms powertrain (counter only)
+1	0x130	YRS11 yaw rate / lat g
+1	0x140	YRS12 long g
+1	0x153	TCS11 ESC status
+1	0x164	VSM11 ESC->MDPS
+1	0x200	VCU1 EV ready/gear
+1	0x201	VCU/MCU companion (unknown)
+1	0x202	VCU/MCU (unknown)
+1	0x220	ESP12 accel/yaw
+1	0x251	MDPS12 steering torque
+1	0x2A2	Status bit (unknown)
+1	0x2B0	SAS11 steering angle
+1	0x340	LKAS11 front camera
+1	0x381	MDPS11 steering
+1	0x386	WHL_SPD11 wheel speeds
+1	0x38D	FCA11 collision assist
+1	0x394	TCS13 standstill/brake
+1	0x3FC	HVAC/thermal value?
+1	0x420	SCC11 radar
+1	0x421	SCC12 radar
+1	0x435	Thermal (unknown)
+1	0x45C	Unknown (single frame)
+1	0x478	MCU/inverter? (unknown)
+1	0x47F	ESP11
+1	0x490	EPB11 parking brake
+1	0x493	BMS24_EV charge flags
+1	0x4DE	Slow status (unknown)
+1	0x4F1	CLU11 displayed speed
+1	0x50C	CLU13 range + avg consumption
+1	0x523	Temperature-like bytes?
+1	0x524	Pack V + motor kW (10 Hz)
+1	0x53E	LKAS12 traffic-sign limit
+1	0x57F	OBC1 EV charger flags
+1	0x581	HVAC/heat pump value?
+1	0x58E	Unknown burst
+1	0x590	EV/LDC (unknown)
+1	0x592	Status (unknown)
+1	0x594	BMS1 raw SoC
+1	0x595	BMS: pack V/A, cell V min/max
+1	0x597	EV/OBC charge info
+1	0x598	BMS: heater W + inlet temp
+1	0x599	BMS/EV (single frame)
+1	0x5A3	Unknown (single frame)
+1	0x5B0	CLU12 odometer
+1	0x5CC	DATC_HU_PE_02 blower
+1	0x5D6	BMS: current + battery temp min/max
+1	0x5D8	BMS22_EV display SoC + AC time
+1	0x5DE	Temperature-like bytes?
+1	0x5F5	E-compressor (A/C) power
+1	0x5F6	PTC heater power
+1	0x5F7	Thermal (unknown)
+1	0x5F9	HVAC: blower + refrigerant?
