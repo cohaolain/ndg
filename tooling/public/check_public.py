@@ -19,6 +19,13 @@ FORBIDDEN = ["TARA", "CAMI", "Tóg Amach", "blackdragon", "cohaolain", "@gmail",
              "Ciarán", "Ciaran", "/home/ciaran", "BEGIN OPENSSH PRIVATE", "BEGIN RSA PRIVATE", "BEGIN EC PRIVATE",
              "ghp_", "github_pat_"]
 ALLOW = {"tooling/public/check_public.py"}          # this file lists the strings
+# Exact self-links requested for the download instructions. The owner name remains forbidden everywhere else.
+SAFE_PUBLIC_LINKS = {
+    "README.md": (
+        "https://github.com/cohaolain/ndg/actions/workflows/build.yml?query=branch%3Amain",
+        "https://github.com/cohaolain/ndg/releases",
+    ),
+}
 # hardware addresses (phones, the car's Wi-Fi/Bluetooth) identify a device: only obvious placeholders may appear
 MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
 MAC_OK = {"02:00:00:00:00:01", "AA:BB:CC:DD:EE:FF", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"}
@@ -75,6 +82,8 @@ def main():
         if rel in ALLOW:
             continue
         t = b.decode("utf-8", "replace")
+        for link in SAFE_PUBLIC_LINKS.get(rel, ()):
+            t = t.replace(link, "")
         for m in MAC.finditer(t):
             if m.group(0).upper() not in MAC_OK:
                 bad.append("hardware address %s in %s:%d" % (m.group(0)[:8] + "…", rel, t[:m.start()].count("\n") + 1))

@@ -134,8 +134,8 @@ the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/sess
 
 ### Download NDG
 
-- **Latest build from `main` (updated after each successful main build):** open the [main-branch build runs](actions/workflows/build.yml?query=branch%3Amain), select the newest successful run, then download **`ndg-stick`** under **Artifacts**. GitHub downloads it as a zip containing the ready-to-copy stick layout. Sign in with an account that can access this repository; Actions artifacts are temporary and can expire.
-- **Tagged release:** when one is published, its `NDG-<version>.zip` asset will be listed on [Releases](releases). A release is a versioned snapshot and does not change with ordinary pushes to `main`.
+- **Latest build from `main` (updated after each successful main build):** open the [main-branch build runs](https://github.com/cohaolain/ndg/actions/workflows/build.yml?query=branch%3Amain), select the newest successful run, then download **`ndg-stick`** under **Artifacts**. GitHub downloads it as a zip containing the ready-to-copy stick layout. Sign in with an account that can access this repository; Actions artifacts are temporary and can expire.
+- **Tagged release:** when one is published, its `NDG-<version>.zip` asset will be listed on [Releases](https://github.com/cohaolain/ndg/releases). A release is a versioned snapshot and does not change with ordinary pushes to `main`.
 
 For SINON and SCOURGE, extract the chosen build zip's contents into the USB stick's root, preserving the folder layout. SINON runs `payload.sh`; SCOURGE also uses the included root-level `run_stuff.sh`. For usb2root, the build supplies the `launchers/usb2root-payload.sh` helper, but you must paste its `ndg_start()` body into usb2root's `poc.sh` and build its `VarUpgrade`; see the instructions below. A future tagged release will carry the same launcher files as the Actions artifact.
 
@@ -186,8 +186,8 @@ can still get in its way, or NDG in its way:
 If something misbehaves, the `session.log` of that plug says what NDG detected, did and refused.
 
 ## Install, use, remove
-1. Download the [latest successful main build](actions/workflows/build.yml?query=branch%3Amain)
-   (`ndg-stick` under **Artifacts**) or a tagged release if one is available on [Releases](releases),
+1. Download the [latest successful main build](https://github.com/cohaolain/ndg/actions/workflows/build.yml?query=branch%3Amain)
+   (`ndg-stick` under **Artifacts**) or a tagged release if one is available on [Releases](https://github.com/cohaolain/ndg/releases),
    then follow the matching launcher instructions above. usb2root needs its helper copied into `poc.sh`; extracting the
    archive alone does not install it.
 2. Plug it in with the car on (best: before starting the car).
