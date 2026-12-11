@@ -84,7 +84,7 @@ Item {
     NdgCard {
         width: pg.cw; height: pg.r1h; title: pg.noWifi ? "Android Auto" : "Wireless Android Auto"; note: pg.noWifi ? "no Wi-Fi on this head unit" : "hotspot InsterAA · 5 GHz"
         accent: pg.phoneOn || pg.sessKind === "wired" || pg.sessKind === "wireless"
-        help: "Uses the car's own Android Auto receiver over a 5 GHz hotspot (InsterAA). Parked, phone paired over Bluetooth: tap Start now, then open Android Auto on the phone. While the hotspot is on, the car's own Wi-Fi client is off. Stop (or a reboot) = normal Wi-Fi again; pulling the stick does not stop it. A phone on the USB cable shows here as Connected (USB)."
+        help: "Uses the car's own Android Auto receiver over the shared 5 GHz projection hotspot (InsterAA). Parked, phone paired over Bluetooth: tap Start now, then open Android Auto on the phone. While either wireless projection owns the hotspot, the car's own Wi-Fi client is off. Stop Android Auto leaves it up if CarPlay is active; otherwise Wi-Fi returns to normal. Pulling the stick does not stop it. A phone on the USB cable shows here as Connected (USB)."
         Row { x: 0; y: 0; spacing: 8; width: parent.width
             Text { id: wlT; color: pg.wlColor; font.family: "HKMC_FONT_B"; font.pixelSize: 28; text: pg.wlTitle; width: Math.min(implicitWidth, parent.width - 40); elide: Text.ElideRight }
             NdgProv { anchors.verticalCenter: wlT.verticalCenter; glyph: "i"; visible: pg.aaStatus !== ""; info: "Last step of the wireless start: " + pg.aaStatus } }

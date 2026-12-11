@@ -355,7 +355,7 @@ static void control(const in_t *in, double dt){
     double fw = 300 + 2600 * E.load + 18 * E.spd; bq_bp(&E.ewL, fw, 2.2); bq_bp(&E.ewR, fw * 1.07, 2.2); }
 
   /* master: volume, stale input, speed cap, auto stop */
-  double m = 2.0 * pow(S.vol / 50.0, S.vol > 50 ? 2.2 : 1.3) * pnorm[E.pi];  /* v3: 50 % = ~2x the old 100 %; v3.2: steeper above 50 (100 % ~ 9x) - the limiter holds the peaks */
+  double m = 2.0 * pow(S.vol / 50.0, S.vol > 50 ? 3.2 : 1.3) * pnorm[E.pi];  /* v3.3: steeper above 50; 100 % adds ~6 dB over v3.2 before peak limiting */
   if (!in->fresh) m = 0;
   if (S.maxkmh > 0 && E.spd > S.maxkmh) m = 0;
   E.mtgt = m * E.off_fade;

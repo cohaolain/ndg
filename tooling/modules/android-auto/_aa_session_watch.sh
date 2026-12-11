@@ -17,10 +17,17 @@ echo $$ > "$F.pid"
 while :; do # : keeps running when the stick is pulled (a status for the hub, not a log)
   t=none
   grep -q '^ *[0-9]*: [0-9A-F]*:14A8 [0-9A-F]*:[0-9A-F]* 01 ' /proc/net/tcp 2>/dev/null && t=wireless
-  # wired (on-car: "AA briefly showed USB just before wireless"): AppProjection also touches a /dev/bus/usb node while
-  # a wireless session sets up. So: never while any non-listening :5288 socket exists (SYN/handshake/closing), and only after
-  # 3 checks in a row (~9 s). A real USB session holds the node for its whole length.
-  if [ "$t" = none ]; then p=$(pidof AppProjection 2>/dev/null | cut -d' ' -f1)
+  _wireless_owner=0; _wp=$(cat /tmp/.ndg_aa76.pid 2>/dev/null)
+  [ -n "$_wp" ] && tr '\0' ' ' < "/proc/$_wp/cmdline" 2>/dev/null | grep -q 'modules/android-auto/wireless.sh' && _wireless_owner=1
+  # The TCP socket is the authoritative wireless-session signal. AppProjection's last logged
+  # deviceType=1 is not enough: it can remain in the log after a phone disconnects.
+  # deviceType=0 still identifies an active wired receiver session while the helper is loaded.
+  if [ "$t" = none ] && [ -f /run/ndg_aa/native.log ]; then
+    _dt=$(sed -n 's/.*DeviceManager deviceType=\([012]\).*/\1/p' /run/ndg_aa/native.log 2>/dev/null | tail -n 1)
+    case "$_dt" in 0) [ "$_wireless_owner" = 0 ] && t=wired; _native=1;; 1|2) _native=1;; *) _native=0;; esac
+  else _native=0; fi
+  # Fallback for stock wired AA only. Never infer USB while NDG's wireless AP/helper is active.
+  if [ "$t" = none ] && [ "$_native" != 1 ] && [ "$_wireless_owner" = 0 ] && [ ! -f /run/ndg_projection_ap/wpa.pid ]; then p=$(pidof AppProjection 2>/dev/null | cut -d' ' -f1)
     if [ -n "$p" ] && ls -l "/proc/$p/fd" 2>/dev/null | grep -q '/dev/bus/usb/' && \
        ! grep -q '^ *[0-9]*: [0-9A-F]*:14A8 [0-9A-F]*:[0-9A-F]* 0[1-9B] ' /proc/net/tcp 2>/dev/null; then wn=$((${wn:-0}+1)); else wn=0; fi
     [ "$wn" -ge 3 ] && t=wired

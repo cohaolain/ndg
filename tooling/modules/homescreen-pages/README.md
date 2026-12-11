@@ -1,7 +1,7 @@
 # homescreen-pages — the NDG hub (tile in Settings + live pages)
 
 **What you see:** Settings shows an extra **NDG** tile (top right). It opens a full-screen hub with a grouped,
-scrollable sidebar: **Drive** (Battery/Power, Speed/Chassis, ADAS, Climate), **Phone** (Android Auto), **Data** (CAN
+scrollable sidebar: **Drive** (Battery/Power, Speed/Chassis, ADAS, Climate), **Phone** (Android Auto, experimental CarPlay), **Data** (CAN
 Explorer, Telemetry), **Tools** (Tools, CAN TX test, Payloads, Wi-Fi/SSH, Info), **NDG Settings**, with Close pinned at the bottom.
 **Which pages and cards exist is decided by the build**: the hub reads `ndg_nav.json`, generated from
 `../MODULES.conf`; pages hold slots (`NdgSlot`: tweaks-startup, tweaks-system, tools, debug, settings, aa) filled with
@@ -14,6 +14,11 @@ per-module card files. Labels: `hub.debug` (setting `UI_SHOW_CAN_IDS`, NDG Setti
 | ![Climate](img/climate.jpg) | ![Android Auto](img/aa.jpg) | ![CAN Explorer](img/canexplorer.jpg) |
 | ![Telemetry](img/telemetry.jpg) | ![Tools](img/tweaks.jpg) | ![CAN TX](img/cantx.jpg) |
 | ![Payloads](img/payloads.jpg) | ![Wi-Fi/SSH](img/wifi.jpg) | ![Info](img/info.jpg) |
+
+**CarPlay** (`NdgCarPlay.qml`) is immediately after Android Auto. It has an independent wireless auto-start toggle,
+Start/Stop actions, live worker state, and shared AP channel/hidden-name settings. It starts only the in-memory CarPlay
+worker when requested; the worker, shared AP lifecycle, and `iap2bt` binary are packaged in the CarPlay-enabled build.
+The transport and media audio remain experimental until validated on the car.
 
 *(VM screenshots: VM data is a replayed CAN capture.)*
 

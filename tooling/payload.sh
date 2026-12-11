@@ -72,6 +72,10 @@ W=/tmp/.ndg; [ "$SUBRUN" = 1 ] && W=/tmp/.ndg_sub   # never wipe the boot run's 
 OUT="$HERE/logs/$TS"; mkdir -p "$OUT"; L="$OUT/session.log"
 echo "NDG SESSION $TS  id=$(id 2>/dev/null)  start=$(ts)  uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s" >"$L"
 fi
+# Publish the session paths as soon as the log directory exists. Early feature startup can now log
+# into this plug's folder while the UI and CAN decoder finish in parallel.
+echo "$OUT" > /tmp/.ndg_session_dir
+echo "$TS" > /tmp/.ndg_session_ts
 # TIMELINE: "@ <uptime s> <label>" lines (tooling/analysis/payload_timeline.py turns them into a table)
 stamp(){ echo "@ $(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >>"$L"; }
 if [ "${NDG_RT:-0}" = 1 ]; then stamp "payload continues from RAM ($CODE)"
@@ -185,7 +189,36 @@ fi
 # >>> mod:android-auto
 _d=$(setv AA_DPI); case "$_d" in ''|*[!0-9]*) _d=240;; esac   # 120-320 (AA page); 240 = factory, no patch
 if [ "$_d" -ge 100 ] && [ "$_d" -le 400 ] && [ "$_d" != 240 ]; then echo "$_d" > /tmp/.ndg_aa_dpi; else rm -f /tmp/.ndg_aa_dpi; fi
+# Wireless AA is the longest phone-critical startup chain. Start it immediately after the
+# deadline-sensitive bind and RAM handoff, instead of waiting for the hub/CAN setup below.
+# Its module has its own AppProjection wait and firmware guards. Later AA feature injectors run
+# after this launch, giving the native receiver a head start.
+AAEARLY=0
+CP_EARLY=0
+if [ "$SUBRUN" != 1 ] && { [ "$(setv AA_WIRELESS_AUTO)" = 1 ] || [ "$(setv CP_WIRELESS_AUTO)" = 1 ]; }; then
+  _pcb0=$(tr -cd '0-9' < /sys/module/micom/parameters/pcb_version 2>/dev/null | head -c 4)
+  _vbtd0=$(basename "$(readlink -f /tmp/vbtd 2>/dev/null)" 2>/dev/null)
+  case "$_pcb0:$_vbtd0" in 11:*|12:*|*:vbtd-63) echo "wireless projection auto-start ignored: Bluetooth-only head unit ($_pcb0 $_vbtd0)" >>"$L";;
+    *)
+      _pf="$HERE/.ndg_aa_psk"; _psk=$(tr -cd 'A-Za-z0-9' 2>/dev/null < "$_pf" | head -c 32)
+      if [ ${#_psk} -lt 12 ]; then _psk=$(tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 16); [ ${#_psk} -ge 12 ] && printf '%s\n' "$_psk" >"$_pf"; fi
+      if [ ${#_psk} -ge 12 ] && [ "$(setv AA_WIRELESS_AUTO)" = 1 ]; then
+        ( PJ_PSK="$_psk" PJ_WAIT=86400 AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
+        AAEARLY=1; echo "AA_WIRELESS_AUTO=1: early wireless receiver startup launched" >>"$L"; stamp "wireless AA launched early (background)"
+      elif [ ${#_psk} -lt 12 ]; then echo "wireless projection auto-start ignored: could not create the per-stick hotspot key" >>"$L"; fi
+      ;;
+  esac
+fi
 # <<< mod:android-auto
+# >>> mod:carplay
+if [ "$SUBRUN" != 1 ] && [ "$(setv CP_WIRELESS_AUTO)" = 1 ]; then
+  if [ "$WIFI_HW" = 0 ]; then echo "CP_WIRELESS_AUTO=1 ignored: this head unit has no Wi-Fi radio" >>"$L"
+  elif [ -f "$CODE/modules/carplay/start.sh" ]; then
+    ( sh "$CODE/modules/carplay/start.sh" ) >/dev/null 2>&1 </dev/null &
+    CP_EARLY=1; echo "CP_WIRELESS_AUTO=1: CarPlay iAP2 worker launched early" >>"$L"; stamp "wireless CarPlay launched early (background)"
+  else echo "CP_WIRELESS_AUTO=1 ignored: CarPlay module is not in this build" >>"$L"; fi
+fi
+# <<< mod:carplay
 
 # ============================================================ 2. HUB (deadline: before Settings is first opened)
 # AppHomeScreen pages hub: ONE vendor file (Settings category grid) gets a small tile+Loader; the pages load from $HSD.
@@ -315,8 +348,7 @@ _dj=""; for _f in $NDG_DEBUG_MODULES; do _dj="${_dj:+$_dj,}\"$_f\""; done
 printf '{"build":"%s","name":"%s","ver":"%s","debug":%s,"features":[%s],"dbgmods":[%s],"car":"%s","inster":%s}\n' "$NDG_BUILD" "$NDG_NAME" "$NDG_VER" "$NDG_DEBUG" "$_fj" "$_dj" "$_ct" "$INSTER" > /tmp/.ndg_build.json.tmp && mv -f /tmp/.ndg_build.json.tmp /tmp/.ndg_build.json
 stamp "car identity + build json written"
 [ -f "$CODE/modules/core/switch-build.sh" ] && sh "$CODE/modules/core/switch-build.sh" status >>"$L" 2>&1   # builds on this stick -> /tmp/.ndg_builds.json
-echo "$OUT" > /tmp/.ndg_session_dir          # this plug's folder (module logs that are not per-run)
-echo "$TS" > /tmp/.ndg_session_ts; echo "$HERE/recordings" > /tmp/.ndg_rec_dir   # recordings/can|screen/<ts>/
+echo "$HERE/recordings" > /tmp/.ndg_rec_dir   # recordings/can|screen/<ts>/
 
 # >>> mod:can-rx
 # ============================================================ 4. CAN DECODER (receive-only; never transmits, never touches link state)
@@ -367,20 +399,13 @@ if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; then
 fi
 # <<< mod:aa-cluster-tbt
 # >>> mod:android-auto
-# Wireless AA hotspot password: per stick, random, kept on the stick (.ndg_aa_psk). The phone gets it over Bluetooth at
-# every connection, so it never has to be typed. Exported, so every later start (hub taps via the runner) uses it.
-_pf="$HERE/.ndg_aa_psk"; _psk=$(tr -cd 'A-Za-z0-9' 2>/dev/null < "$_pf" | head -c 32)
-if [ ${#_psk} -lt 12 ]; then _psk=$(tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 16); [ ${#_psk} -ge 12 ] && printf '%s\n' "$_psk" > "$_pf"; fi
-[ ${#_psk} -ge 12 ] && export PJ_PSK="$_psk"
+# Wireless AA hotspot password is staged before the early launch; manual starts still generate
+# their own fallback inside wireless.sh.
 # session watcher (wired / wireless / none -> /tmp/.ndg_aa_session) for the Android Auto page and re-arming
 [ -f "$CODE/modules/android-auto/_aa_session_watch.sh" ] && { ( sh "$CODE/modules/android-auto/_aa_session_watch.sh" "$HERE" ) </dev/null >/dev/null 2>&1 & }
 # wireless Android Auto at plug (AA_WIRELESS_AUTO=1). 77 waits for AppProjection itself and keeps ONE instance.
-AAEARLY=0; [ "$(setv AA_WIRELESS_AUTO)" = 1 ] && AAEARLY=1
-if [ "$AAEARLY" = 1 ] && [ "$WIFI_HW" = 0 ]; then AAEARLY=0; echo "AA_WIRELESS_AUTO=1 ignored: this head unit has no Wi-Fi chip (pcb_version ${_pcb:-?})" >>"$L"; fi
 if [ "$AAEARLY" = 1 ]; then
-  ( PJ_WAIT=86400 AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
-  echo "AA_WIRELESS_AUTO=1: wireless Android Auto started at plug (waits for the projection app + the phone; Stop / Revert / reboot = stop)" >>"$L"
-  stamp "wireless AA launched (background)"
+  echo "AA_WIRELESS_AUTO=1: early receiver/AP startup is running alongside UI and CAN setup" >>"$L"
 else
   # the USB cable: the helper in AppProjection for a size / notice / auto-open choice (76 wired mode; no hotspot, no vbtd)
   _d=$(setv AA_DPI); if { [ -n "$_d" ] && [ "$_d" != 240 ]; } || [ "$(setv AA_NOTICE_SKIP)" = 1 ] || [ "$(setv AA_AUTO_OPEN)" = 1 ]; then
@@ -588,8 +613,8 @@ iptables-save > "$OUT/iptables.before" 2>>"$L" && echo "vendor iptables saved ($
 # after plug) and skip the home-Wi-Fi/SSH section entirely (it pkills wpa_supplicant and re-assigns wlan0 = would kill the
 # AP). 76 keeps one instance only; the menu and 76 have their own unplug teardown.
 # : SSH never starts by default: it needs DEBUG_TOOLS=1 AND SSH_AUTO=1 (NDG Settings / Wi-Fi page) + ndg-private.conf.
-if [ "$AAEARLY" = 1 ] || [ "$SUBRUN" = 1 ] || [ "$WIFI_HW" = 0 ] || [ -z "$SSID0$SSID$SSID2" ] || ! dbg || [ "$(setv SSH_AUTO)" != 1 ]; then
-  sec "WIFI: home Wi-Fi + SSH SKIPPED this run ($( [ "$SUBRUN" = 1 ] && echo "recon-only run" || { [ "$WIFI_HW" = 0 ] && echo "no Wi-Fi chip on this head unit (pcb_version ${_pcb:-?})"; } || { [ "$AAEARLY" = 1 ] && echo "AA_WIRELESS_AUTO=1: the Android Auto hotspot owns wlan0"; } || { ! dbg && echo "developer tools off"; } || { [ "$(setv SSH_AUTO)" != 1 ] && echo "SSH_AUTO=0 (off by default)"; } || echo "no networks in ndg-private.conf"))"
+if [ "$AAEARLY" = 1 ] || [ "$CP_EARLY" = 1 ] || [ "$SUBRUN" = 1 ] || [ "$WIFI_HW" = 0 ] || [ -z "$SSID0$SSID$SSID2" ] || ! dbg || [ "$(setv SSH_AUTO)" != 1 ]; then
+  sec "WIFI: home Wi-Fi + SSH SKIPPED this run ($( [ "$SUBRUN" = 1 ] && echo "recon-only run" || { [ "$WIFI_HW" = 0 ] && echo "no Wi-Fi chip on this head unit (pcb_version ${_pcb:-?})"; } || { { [ "$AAEARLY" = 1 ] || [ "$CP_EARLY" = 1 ]; } && echo "wireless projection owns wlan0"; } || { ! dbg && echo "developer tools off"; } || { [ "$(setv SSH_AUTO)" != 1 ] && echo "SSH_AUTO=0 (off by default)"; } || echo "no networks in ndg-private.conf"))"
 else
 sec "WIFI radio + modules + interface"
 grep -qi cfg80211 /proc/modules 2>/dev/null || run 10 modprobe cfg80211

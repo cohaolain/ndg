@@ -3,22 +3,27 @@
 ![Android Auto page](img/aa.jpg)
 
 **What you see:** hub › Android Auto › Wireless: Start / Stop, "Start automatically when the stick is plugged in"
-(`AA_WIRELESS_AUTO`), live status. With your phone paired over Bluetooth it connects by itself (5 GHz hotspot `InsterAA`).
+(`AA_WIRELESS_AUTO`), live status. With your phone paired over Bluetooth it connects by itself (shared 5 GHz projection
+hotspot; default SSID `InsterAA`).
 
 ## How it works (MurzzZ design; our 260128 binaries match their fingerprints)
 `77-…full` runs `76-…native` in full mode:
-1. Guards: firmware fingerprints, single instance (`/tmp/.ndg_aa76.pid`), **waits for AppProjection** (`AA_WAIT_APP`,
-   180 s at plug).
+1. Plug-time auto-start is launched immediately after the deadline-sensitive startup-confirm bind and RAM handoff,
+   before hub/CAN initialization. It checks firmware fingerprints, keeps one instance (`/tmp/.ndg_aa76.pid`), and
+   waits for AppProjection (`AA_WAIT_APP`, 180 s at plug).
 2. `bin/ndg_aa_native.so` is injected into **AppProjection** (`bin/ndg_inject`, a guarded ptrace dlopen) and enables
    the factory wireless TcpServer (`:5288`); DPI patch `density N` (`AA_DPI`, 100-400).
-3. 5 GHz AP: wpa_supplicant mode=2 + udhcpd on wlan0 (loads `bcmdhd` if wlan0 is missing early in boot), firewall:
-   :5288 only from 10.10.0.0/24.
+3. Shared 5 GHz AP: `android-auto/projection-ap.sh` owns wpa_supplicant mode=2 + DHCP on wlan0. It is reference-counted
+   with CarPlay, and the AP remains until both projection workers release it. The firewall limits :5288 to the hotspot
+   subnet. Unsupported ConnMan tether calls and a fixed 10 s supplicant delay have been removed.
 4. `bin/ndg_vbtd_bridge.so` is injected into **vbtd** (the Bluetooth daemon) to bridge the AA SPP/WPP channel; the
    vendor `ListenSPP` advertises AA. The phone gets WifiInfo (SSID/PSK/BSSID/IP), joins, and opens TCP 5288.
-5. Holds the session (`PJ_HOLD`), re-arms on SPP close. Stop: hub Stop (`81`) or unplug, which tears down and
-   restores normal Wi-Fi.
+5. Holds the session (`PJ_HOLD`), re-arms on SPP close. Stop: hub Stop (`81`) releases AA's AP claim and closes its SPP
+   advertisement. The shared AP remains up if CarPlay is active; otherwise wlan0 returns to managed mode. Reboot
+   reverts all runtime changes; pulling the stick does not stop features.
 
-**Race:** AA must win wlan0. At plug, home Wi-Fi/SSH is skipped when AA auto-start is on. A second instance is
+**Shared radio:** AA and CarPlay use the same SSID, per-stick WPA2 passphrase, channel and AP. At plug, home Wi-Fi/SSH
+is skipped when either wireless projection auto-starts. A second AA instance is
 refused (two at once crashed AA after a minute). **Persistence:** process memory + tmpfs + iptables only.
 `75-…` (ConnMan/test) and the old `aa_wireless.sh` are superseded (see `../attic`). Docs: `features/aa-wireless/`.
 

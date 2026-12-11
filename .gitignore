@@ -2,6 +2,7 @@
 # tooling/public/check_public.py, which also runs as the pre-commit hook: tooling/public/install-hooks.sh).
 
 # --- private / personal ---
+.codex-attachments/
 tooling/private/
 ndg-private.conf
 ndg-settings.conf
@@ -21,6 +22,10 @@ dist/
 *.so
 *.zip
 *.tgz
+# Rust/Cargo build output for the CarPlay iAP2 worker (built by third_party/build-all.sh)
+target/
+*.rlib
+*.rmeta
 
 # --- vendor-derived or superseded ---
 tooling/qml_debug_rows.patch

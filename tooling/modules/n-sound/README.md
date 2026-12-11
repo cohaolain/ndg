@@ -116,7 +116,7 @@ Status files: `/tmp/.ndg_nsound.json` (synth, 5 Hz), `/tmp/.ndg_nsound_status` (
 |---|---|---|---|
 | `NSOUND_AUTO` | 0 | toggle | 1 = start at plug (`payload.sh` waits up to 120 s for mediamanager + the sound card) |
 | `NSOUND_PROFILE` | 0 | 8 chips | 0 N 2.0T · 1 V8 · 2 Flat-6 · 3 I5 turbo · 4 V12 · 5 Rotary · 6 V-twin · 7 Electric+ |
-| `NSOUND_VOL` | 50 | −/+ 10-100 | % of the synth's own ceiling (≈ −3 dBFS), *before* the car's volume knob |
+| `NSOUND_VOL` | 50 | −/+ 10-100 | synth output; the curve rises more sharply above 50%, with a peak limiter, *before* the car's volume knob |
 | `NSOUND_POPS` | 1 | Off/Mild/Wild | crackle and bangs |
 | `NSOUND_SHIFTS` | 1 | toggle | 0 = one long gear |
 | `NSOUND_PADDLE` | 1 | toggle | 0 = the paddles only change regen |
@@ -155,6 +155,9 @@ On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+
 - **Loudness.** Replaying the drive: v2 averaged -26 dBFS (a tanh ceiling at -3 dBFS and a low gain). v3: 50 % = about twice the
   old 100 % (+5 dB on the demo, +13 dB on the real drive), a peak limiter (instant attack, 120 ms release) with a soft knee, ceiling
   ~-0.5 dBFS. 100 % = denser, not distorted.
+- **v3.3 upper range:** the gain curve above 50% is steeper. Host demo render RMS is 0.274 at 50% and 0.488 at 100%
+  (about +5 dB); the peak remains limited to 0.946. This is measured digitally; perceived on-car loudness still needs
+  a parked listen over the car's media output.
 - **Crackle.** It fired (167 pops in 260 s of the drive) but was inaudible: a 12 ms tick + a 38-70 Hz thump. Now a 2 kHz snap, a
   120-200 Hz pop body and a 70-100 Hz thump, more often; `NSOUND_POPS` 3 = race (also part-throttle upshifts); `NSOUND_LIFT` 0/1/2 =
   hard lifts only / normal / any lift.

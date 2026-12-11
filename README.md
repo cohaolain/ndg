@@ -29,6 +29,8 @@ on head-unit software **`260128`**.
 
 ## Screenshots
 Taken in the development VM (the car's real 260128 user space, software rendering, CAN data replayed from a real drive).
+These are not synthetic telemetry. Exact odometer readings are omitted from the published Speed screenshot and drive notes;
+other displayed telemetry remains example data from the replay.
 
 | | |
 |---|---|
@@ -91,6 +93,7 @@ The Maps EV model sends the battery size read from the car's own battery-managem
 | `pcap` | Wi-Fi packet capture to the stick (with ssh) | ✅ works on the car | 🔧 Debug | ✅ tested | 🟢 expected | 🟢 expected | tcpdump on the Wi-Fi link |
 | `user-scripts` | Payloads page: the user's own scripts from payloads/ on the stick, run on demand | ✅ works |  | ✅ tested | ✅ tested | ✅ tested | your own scripts: whatever they do |
 | `devdocs` | developer docs on the stick | – | 🔧 Debug | ✅ tested | ✅ tested | ✅ tested | documentation only |
+| `carplay` | wireless CarPlay via the factory receiver and shared projection hotspot | 📐 LIVI iAP2 worker + shared RAM AP and vbtd FIFO bridge integrated; on-car test pending |  | 🟢 expected | 🟢 expected | 🟢 expected | experimental; requires Wi-Fi and the validated vbtd-51 firmware fingerprint |
 <!-- SUPPORT_TABLE:END -->
 
 The table is generated from `tooling/modules/MODULES.conf` (`python3 tooling/builds/ndgbuild.py support-table`); the
@@ -103,7 +106,8 @@ setting of the car, or is meant for development is off until you switch it on.
 | | Default | Where to switch it |
 |---|---|---|
 | Dashboards (Battery, Speed, ADAS, Climate), CAN Explorer, start-up notice, Settings tile | on | – |
-| N Sound, wireless Android Auto at plug, EV model for Maps | off / on tap (EV model on) | their pages |
+| N Sound, wireless Android Auto, wireless CarPlay at plug | off | their pages |
+| EV model for Maps | on | Android Auto page |
 | Cluster turn-by-turn from Android Auto, Maps → preconditioning, manual preconditioning | off | Android Auto page, Preconditioning page |
 | CAN recording to the stick | off | `CAN_RECORD=1` |
 | Untested features on another car / 3D-High theory | off | the warning on each page, NDG Settings › Untested features |
@@ -119,7 +123,7 @@ example, names of your own tools) go in `ndg-private.conf` as `TELEMETRY_MARKERS
 - A Gen5W `S5W_L` head unit on software **`260128`** (Settings › General › Software information shows
   `…S5W_L.001.001.260128`). This is the version NDG is built and tested against, and the one the launchers below need:
   - **Don't install the November 2026 update (`260820`)** if you are on 260128: it closes SINON's install path, and NDG's
-    in-process patches (Android Auto, EV model, turn-by-turn) are pinned to 260128's binaries. On another version they
+  in-process patches (Android Auto, CarPlay bridge, EV model, turn-by-turn) are pinned to 260128's binaries. On another version they
     check their landmarks and switch themselves off; the rest of NDG is unaffected.
 - **Root, via one of the launchers below.** NDG itself does not root the car: it is started by a jailbreak that runs a
   script from the USB stick as root.

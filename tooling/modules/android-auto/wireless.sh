@@ -26,6 +26,7 @@
 #   Evidence: android-auto/_aa_notice_probe.sh reads the stored flag from /Data READ-ONLY at each stage (NOTICE_PROBE lines ->
 #   aa_notice_probe.log), aastate/aawatch in native.log, AA_IDENTITY lines, dlt_aa_notice.txt (car's DLT, timestamps).
 . "$(dirname "$0")/../_common.sh"
+. "$(dirname "$0")/projection-config.sh"
 sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
 # AP options: AA_AP_HIDDEN=1 -> no SSID in beacons (ignore_broadcast_ssid=1; UNTESTED on car: the phone
 #   must then actively probe for it).
@@ -33,7 +34,7 @@ sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | hea
 # AA_AP_SSH=1 (full build) -> dropbear on 10.10.0.1:22 while the AP is up, key-only (SSH_PUBKEY from <stick>/ndg-private.conf),
 #   :22 only from 10.10.0.0/24, torn down with the AP.
 APS=$(sv AA_AP_SSH); APS=${AA_AP_SSH:-${APS:-0}}; [ "$(sv DEBUG_TOOLS)" = 1 ] || [ -n "${AA_AP_SSH:-}" ] || APS=0 # developer tool
-APH=$(sv AA_AP_HIDDEN); APH=${AA_AP_HIDDEN:-${APH:-0}}; APS=0
+APH=$(sv AA_AP_HIDDEN); APH=${AA_AP_HIDDEN:-${APH:-$PROJ_HIDDEN}}; APS=0
 ap_extra_down(){ :; }   # no-op unless the ssh module is in this build
 SSHD=/run/.ndg_aa_ssh   # set to the exec-capable tmpfs in S1 (before the unplug watchdog forks)
 ap_extra_down(){
@@ -58,8 +59,8 @@ EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae
 EXP_VBT=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387
 EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
-PJ_SSID="${PJ_SSID:-InsterAA}"; [ -n "$PJ_PSK" ] || PJ_PSK=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16)   # random fallback: the phone gets the key over BT (WifiInfo) each connection; payload.sh exports a per-stick one
-[ ${#PJ_PSK} -ge 8 ] || PJ_PSK="ndg$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-' | head -c 13)"; CH="${PJ_CH:-149}"; FREQ=$((5000 + CH * 5))
+PJ_SSID="${PJ_SSID:-$PROJ_SSID}"; [ -n "$PJ_PSK" ] || PJ_PSK=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16)   # random fallback: the phone gets the key over BT (WifiInfo) each connection; payload.sh exports a per-stick one
+[ ${#PJ_PSK} -ge 8 ] || PJ_PSK="ndg$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-' | head -c 13)"; CH="${PJ_CH:-$PROJ_CH}"; FREQ=$((5000 + CH * 5))
 PJ_WAIT="${PJ_WAIT:-300}"; PJ_HOLD="${PJ_HOLD:-86400}"; # : hold = until unplug / STOP (was 1 h, cut long drives)
 IP=10.10.0.1; W0=wlan0
 # ONE instance (on-car: a tapped 77 + the auto-start 77 ran together; the 2nd one rebuilt the hotspot and
@@ -77,28 +78,24 @@ FORCE=""; [ "${AA_FORCE:-0}" = 1 ] && FORCE=" force"
 pidof1(){ for p in $(pidof "$1" 2>/dev/null); do echo "$p"; return; done; }
 send(){ [ -p "$1" ] && { echo "$2" > "$1"; return 0; }; echo "  (no command FIFO $1)" >>"$L"; return 1; }
 wait_log(){ i=0; while [ $i -lt "$3" ]; do grep -qE "$2" "$1" 2>/dev/null && return 0; sleep 1; i=$((i+1)); done; return 1; }
-mark(){ echo "### $*" >>"$L"; printf '%s %s\n' "$(ts)" "$*" > /tmp/.ndg_aa_status 2>/dev/null; }
+mark(){ _up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); echo "### up=${_up:-?} $*" >>"$L"; printf '%s %s\n' "$(ts)" "$*" > /tmp/.ndg_aa_status 2>/dev/null; }
 
 # ---------------------------------------------------------------- teardown (idempotent; used by revert/unplug/timeout)
 teardown(){
   echo "== teardown ($1) $(ts) ==" >>"$L"
-  send "$VCMD" disarm 2>/dev/null; send "$CMD" stop 2>/dev/null
+  _cp_pid=$(cat /tmp/.ndg_carplay.pid 2>/dev/null)
+  if [ -z "$_cp_pid" ] || ! kill -0 "$_cp_pid" 2>/dev/null; then send "$VCMD" disarm 2>/dev/null
+  else echo "CarPlay worker pid $_cp_pid still owns the shared bridge; leaving vbtd hook armed" >>"$L"; fi
+  send "$CMD" stop 2>/dev/null
   send "$CMD" aastate 2>/dev/null; send "$CMD" "autoopen off" 2>/dev/null; send "$CMD" "notice factory" 2>/dev/null; sleep 2
   probe "76-before-teardown($1)"; dltgrab "teardown"
   T 6 dbus-send --session --type=method_call --print-reply --dest=org.bluez.Adapter.Adapter.v2_0_lge1 /lge1 \
     org.bluez.Adapter.Adapter.v2_0.StopListenSPP string:"$AAUUID" string:"Android Auto" >>"$L" 2>&1
   while iptables -D INPUT -i "$W0" -p tcp --dport 5288 -s 10.10.0.0/24 -j ACCEPT 2>/dev/null; do :; done
   while iptables -D INPUT -p tcp --dport 5288 -j DROP 2>/dev/null; do :; done
-  while iptables -D INPUT -i "$W0" -p udp --dport 67 -j ACCEPT 2>/dev/null; do :; done
   ap_extra_down
-  if [ -f /tmp/.ndg_ap_wpa.pid ]; then
-    kill "$(cat /tmp/.ndg_ap_udhcpd.pid 2>/dev/null)" "$(cat /tmp/.ndg_ap_wpa.pid 2>/dev/null)" 2>/dev/null
-    for p in /proc/[0-9]*; do case "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" in *udhcpd*ndg_ap_udhcpd*) kill "${p#/proc/}" 2>/dev/null;; esac; done; sleep 1
-    ip addr flush dev "$W0" 2>/dev/null; ip link set "$W0" down 2>/dev/null; iw dev "$W0" set type managed 2>/dev/null; ip link set "$W0" up 2>/dev/null
-    T 6 connmanctl enable wifi >>"$L" 2>&1; T 6 systemctl start supplicantmanager.path >>"$L" 2>&1
-    rm -f /tmp/.ndg_ap_wpa.pid /tmp/.ndg_ap_udhcpd.pid /tmp/.ndg_ap_wpa.conf /tmp/.ndg_ap_udhcpd.conf; rm -rf /tmp/.ndg_ap_ctrl
-    echo "  AP down, $W0 back to managed" >>"$L"
-  fi
+  sh "$NDG_MODS/android-auto/projection-ap.sh" release aa >>"$L" 2>&1
+  ( sh "$NDG_MODS/android-auto/bridge-reconcile.sh" ) >/dev/null 2>&1 </dev/null &
   cp "$NLOG" "$OUT/native.log" 2>/dev/null; cp "$VLOG" "$OUT/vbtd.log" 2>/dev/null; sync
 }
 
@@ -126,7 +123,16 @@ P=$(pidof1 AppProjection); _w=0
 while [ -z "$P" ] && [ "$_w" -lt "${AA_WAIT_APP:-0}" ]; do [ $_w = 0 ] && mark "waiting up to ${AA_WAIT_APP}s for AppProjection (head unit still booting)"
   [ -f "$STOPF" ] && { mark "stop requested while waiting"; finish 0; }; sleep 2; _w=$((_w+2)); P=$(pidof1 AppProjection); done
 [ -n "$P" ] || { mark "REFUSED: AppProjection not running"; finish 3; }
-[ "$_w" -gt 0 ] && { mark "AppProjection up after ${_w}s; settling 5 s"; sleep 5; }
+[ "$_w" -gt 0 ] && mark "AppProjection up after ${_w}s; checking receiver libraries"
+# Do not pay a blind 5 s settle after AppProjection appears. Wait only for the two receiver
+# libraries that the injector/native helper actually needs; they are already mapped on a warm boot.
+_ready=0; _rw=0
+while [ "$_rw" -lt 10 ]; do
+  if grep -q 'liblinux-head-unit.so' /proc/$P/maps 2>/dev/null && grep -q 'libreceiver-lib.so' /proc/$P/maps 2>/dev/null; then _ready=1; break; fi
+  [ -f "$STOPF" ] && { mark "stop requested while receiver libraries load"; finish 0; }
+  sleep 0.5; _rw=$((_rw+1))
+done
+[ "$_ready" = 1 ] && mark "receiver libraries ready after ${_rw} checks" || mark "receiver libraries not both mapped after ${_rw} checks; continuing to guarded injection"
 echo "  AppProjection pid=$P smack=$(cat /proc/$P/attr/current 2>/dev/null) TracerPid=$(sed -n 's/^TracerPid:[[:space:]]*//p' /proc/$P/status)" >>"$L"
 mkdir -p "$D"; chmod 777 "$D"
 command -v chsmack >/dev/null 2>&1 && chsmack -a '*' "$D" >>"$L" 2>&1
@@ -171,7 +177,7 @@ grep -E "landmarks|RESOLVE|LANDMARK" "$NLOG" >>"$L" 2>/dev/null
 grep -q "landmarks VALIDATED" "$NLOG" || { mark "STOP: native landmarks not validated"; teardown landmarks; finish 6; }
 
 sec "S3 status + coldstart"
-send "$CMD" status; sleep 4
+send "$CMD" status
 [ "$MODE" = wired ] || send "$CMD" coldstart; [ "$MODE" = wired ] || wait_log "$NLOG" "coldstart: (NATIVE_COLD_START_READY|not needed|interface=|REFUSED)" 15
 grep -q "DeviceManager=0x" "$NLOG" && mark "S3 AA native ready (DeviceManager present)" || mark "S3 WARN DeviceManager not seen yet"
 [ "${AA_VER16:-0}" = 1 ] && { send "$CMD" "ver16 on"; sleep 1; }
@@ -202,45 +208,14 @@ if [ "$MODE" != full ]; then
 fi
 
 # ================================================================ FULL MODE
-sec "S4 5 GHz AP: $PJ_SSID ch$CH ($FREQ MHz) $IP (wpa_supplicant mode=2, from 75)"
-T 6 connmanctl tether wifi off >>"$L" 2>&1; T 6 connmanctl disable wifi >>"$L" 2>&1
-T 6 systemctl stop supplicantmanager.path supplicantmanager.service >>"$L" 2>&1
-for p in /proc/[0-9]*; do tr '\0' ' ' <"$p/cmdline" 2>/dev/null | grep -q '^wpa_supplicant\|/wpa_supplicant ' && kill -9 "${p#/proc/}" 2>/dev/null; done; sleep 1
-[ -d "/sys/class/net/$W0" ] || { grep -qi bcmdhd /proc/modules 2>/dev/null || run 15 modprobe bcmdhd; _w=0
-  while [ ! -d "/sys/class/net/$W0" ] && [ $_w -lt 30 ]; do sleep 1; _w=$((_w+1)); done; mark "S4 $W0 present after ${_w}s (early boot)"; }
-run 5 ip link set "$W0" down
-command -v wl >/dev/null 2>&1 && { run 4 wl -i "$W0" country PT; run 4 wl -i "$W0" chanspec "${CH}/20"; }
-run 4 iw dev "$W0" set type __ap; run 4 ip link set "$W0" up
-ip addr flush dev "$W0" 2>/dev/null; run 4 ip addr add "$IP/24" dev "$W0"
+sec "S4 shared 5 GHz projection AP: $PJ_SSID ch$CH ($FREQ MHz) $IP"
+run 30 sh "$NDG_MODS/android-auto/projection-ap.sh" acquire aa "$$" "$PJ_SSID" "$PJ_PSK" "$CH" "$STG/busybox" "$APH" || { mark "STOP: shared AP setup failed"; teardown ap-start; finish 7; }
 BSSID=$(tr 'A-F' 'a-f' < /sys/class/net/$W0/address 2>/dev/null)
-mkdir -p /tmp/.ndg_ap_ctrl; cat > /tmp/.ndg_ap_wpa.conf <<EOF
-ctrl_interface=/tmp/.ndg_ap_ctrl
-ap_scan=2
-max_num_sta=2
-network={
-	ssid="$PJ_SSID"
-	mode=2
-	frequency=$FREQ
-	key_mgmt=WPA-PSK
-	proto=RSN
-	pairwise=CCMP
-	group=CCMP
-	psk="$PJ_PSK"
-	ignore_broadcast_ssid=$([ "$APH" = 1 ] && echo 1 || echo 0)
-}
-EOF
-chmod 600 /tmp/.ndg_ap_wpa.conf
-S=$(wc -l <"$L"); nohup wpa_supplicant -Dnl80211 -i"$W0" -c/tmp/.ndg_ap_wpa.conf >>"$L" 2>&1 & echo $! > /tmp/.ndg_ap_wpa.pid; sleep 10
-tail -n +$((S+1)) "$L" | grep -q AP-ENABLED && mark "S4 AP-ENABLED $PJ_SSID bssid=$BSSID hidden=$APH" || mark "S4 WARN no AP-ENABLED (see supplicant lines)"
-printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file /tmp/.ndg_ap_udhcpd.leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$W0" "$IP" "$IP" > /tmp/.ndg_ap_udhcpd.conf
-DH=""; if [ -x "$STG/busybox" ]; then DH="$STG/busybox udhcpd"; elif command -v udhcpd >/dev/null 2>&1; then DH=udhcpd; fi
-[ -z "$DH" ] && mark "S4 WARN no DHCP server available (phone needs static IP 10.10.0.x/24 gw $IP)"
-nohup $DH -f /tmp/.ndg_ap_udhcpd.conf >>"$L" 2>&1 & echo $! > /tmp/.ndg_ap_udhcpd.pid
+mark "S4 AP-ENABLED shared AP ready $PJ_SSID bssid=$BSSID (AA owns a reference)"
 
 sec "S5 firewall: :5288 only from the AP subnet; DHCP on $W0"
 iptables -I INPUT 1 -p tcp --dport 5288 -j DROP
 iptables -I INPUT 1 -i "$W0" -p tcp --dport 5288 -s 10.10.0.0/24 -j ACCEPT
-iptables -I INPUT 1 -i "$W0" -p udp --dport 67 -j ACCEPT
 iptables -S INPUT 2>/dev/null | head -5 >>"$L"
 
 # >>> mod:ssh
@@ -277,15 +252,27 @@ sec "S7 inject + arm the vbtd SPP bridge (no vbtd restart)"
 V=$(pidof1 vbtd-51); [ -n "$V" ] || V=$(for p in /proc/[0-9]*; do [ "$(readlink $p/exe 2>/dev/null)" = /app/bin/vbtd-51 ] && echo ${p#/proc/}; done | head -1)
 [ -n "$V" ] || { mark "STOP: vbtd-51 not running"; teardown no-vbtd; finish 8; }
 echo "  vbtd-51 pid=$V smack=$(cat /proc/$V/attr/current 2>/dev/null)" >>"$L"
-if ! grep -q ndg_vbtd_bridge.so /proc/$V/maps 2>/dev/null; then run 30 "$STG/ndg_inject" "$V" "$STG/ndg_vbtd_bridge.so"; sleep 1; fi
-grep -q ndg_vbtd_bridge.so /proc/$V/maps 2>/dev/null || { mark "STOP: vbtd inject failed (vbtd alive=$([ -d /proc/$V ] && echo yes || echo NO))"; teardown vbtd-inject; finish 9; }
-wait_log "$VLOG" "landmarks VALIDATED" 5 || { mark "STOP: vbtd bridge landmarks not validated (or no log: SMACK?)"; cat "$VLOG" >>"$L" 2>/dev/null; teardown vbtd-landmarks; finish 10; }
-send "$VCMD" "arm ${PJ_PHONE:-}"; wait_log "$VLOG" "arm: (HOOKED|already|REFUSED)" 5
-grep -q "arm: HOOKED\|arm: already" "$VLOG" && mark "S7 vbtd bridge ARMED" || { mark "STOP: arm refused"; cat "$VLOG" >>"$L"; teardown arm; finish 11; }
+run 30 sh "$NDG_MODS/android-auto/bridge-ensure.sh" "$STG" "$L" "$PROJ_VBT_HASHES"
+grep -q "bridge: armed for Android Auto + CarPlay" "$L" || { mark "STOP: vbtd bridge injection/validation/arm failed"; cat "$VLOG" >>"$L" 2>/dev/null; teardown bridge; finish 11; }
+mark "S7 shared vbtd bridge ARMED"
 
 sec "S8 vendor ListenSPP (Android Auto UUID) - phone: open Android Auto / reconnect BT now"
-T 8 dbus-send --session --type=method_call --print-reply --dest=org.bluez.Adapter.Adapter.v2_0_lge1 /lge1 \
-  org.bluez.Adapter.Adapter.v2_0.ListenSPP string:"$AAUUID" string:"Android Auto" >>"$L" 2>&1
+_listen=0; _li=0; _lr=/tmp/.ndg_aa_listen.$$
+while [ "$_li" -lt 8 ]; do
+  T 1 dbus-send --session --type=method_call --print-reply --reply-timeout=700 --dest=org.bluez.Adapter.Adapter.v2_0_lge1 /lge1 \
+    org.bluez.Adapter.Adapter.v2_0.ListenSPP string:"$AAUUID" string:"Android Auto" >"$_lr" 2>&1
+  cat "$_lr" >>"$L"
+  if grep -q 'method return' "$_lr"; then
+    if grep -Eq 'int32 7([[:space:]]|$)' "$_lr"; then : # vbtd says SPP is not ready yet; retry at 250 ms
+    elif grep -Eq 'int32 [1-9][0-9]*([[:space:]]|$)' "$_lr"; then break
+    else _listen=1; break
+    fi
+  fi
+  [ -f "$STOPF" ] && break
+  sleep 0.25; _li=$((_li+1))
+done
+rm -f "$_lr"
+[ "$_listen" = 1 ] && mark "S8 ListenSPP accepted after ${_li} retries" || mark "S8 ListenSPP failed after ${_li} retries (see D-Bus replies)"
 
 sec "S9 waiting up to ${PJ_WAIT}s for the phone"
 i=0; got=""
@@ -299,7 +286,7 @@ while [ $i -lt "$PJ_WAIT" ]; do
   done
   case "$got" in *PHONE_TCP_CONNECTED*) break;; esac
   [ -f "$STOPF" ] && { mark "STOP requested (81)"; break; }
-  sleep 2; i=$((i+2))
+  sleep 1; i=$((i+1))
 done
 echo "-- AP stations --" >>"$L"; T 4 iw dev "$W0" station dump 2>/dev/null | grep -iE '^Station|signal:' >>"$L"
 cp "$NLOG" "$OUT/native.log"; cp "$VLOG" "$OUT/vbtd.log"
@@ -318,10 +305,14 @@ case "$got" in
     grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null && [ -f "$NDG_MODS/aa-cluster-tbt/follow.sh" ] && sh "$NDG_MODS/aa-cluster-tbt/follow.sh" start >>"$L" 2>&1
     # <<< mod:aa-cluster-tbt
     ( read -r _me _x < /proc/self/stat; echo "$_me" > "$LOCKP"   # the hold process now owns the one-instance lock
+      echo "$_me" > /run/ndg_projection_ap/owners/aa 2>/dev/null
       s=0; while [ $s -lt "$PJ_HOLD" ]; do sleep 10; s=$((s+10)) # : no longer ends on unplug (Stop / reboot do)
         _na=$(grep -c "NOTICE_ANSWERED" "$NLOG" 2>/dev/null); [ "${_na:-0}" -gt "${_nb:-0}" ] && { _nb=$_na; sleep 2; probe "76-notice-answered#$_na"; cp "$NLOG" "$OUT/native.log" 2>/dev/null; dltgrab "notice answered"; }
         grep -q "bridge: closed\|ending native session" "$NLOG" 2>/dev/null && break; [ -f "$STOPF" ] && break; done
       teardown "hold ended after ${s}s"; mark "session ended" ) >/dev/null 2>&1 </dev/null &
+    # before this short-lived process exits (and its AP owner record goes stale), wait for the hold
+    # process to take over owners/aa so a concurrent CarPlay acquire/release never GCs the AA reference
+    _ob=0; while [ "$_ob" -lt 20 ]; do _op=$(cat /run/ndg_projection_ap/owners/aa 2>/dev/null); [ -n "$_op" ] && [ -d "/proc/$_op" ] && [ "$_op" != "$$" ] && break; sleep 0.1; _ob=$((_ob+1)); done
     finish 0;;
   *) mark "VERDICT: not connected within ${PJ_WAIT}s - reached: ${got:-nothing} (next missing marker = stop point)"
      teardown "no phone"; finish 1;;

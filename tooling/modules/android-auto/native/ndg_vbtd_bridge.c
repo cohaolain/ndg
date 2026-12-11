@@ -1,6 +1,6 @@
 /* ndg_vbtd_bridge.so — loaded INTO the running vbtd-51 by ndg_inject (NO vbtd restart). RAM-only.
- * Bridges the phone's Android-Auto SPP (RFCOMM) bytes <-> /run/ndg_aa/spp.sock, where ndg_aa_native.so
- * (inside AppProjection) feeds them to the FACTORY DeviceManager/RfcommManager via a PTY.
+ * Routes Android Auto and CarPlay iAP2 SPP (RFCOMM) bytes to protocol-specific workers.
+ * AA uses a Unix socket; CarPlay uses the iap2bt BT_HDR RX/TX FIFOs. One live SPP slot is selected at a time.
  *
  * Verified on OUR vbtd-51 (sha256 55e21d07…, = MurzzZ Appendix A / Fidel10 stock):
  *   VBTSppManager::eventHandlerMap   0xF786A0  std::unordered_map<u16, std::function<void(T_VBT_EVENT_BASE*)>>
@@ -16,14 +16,15 @@
  *       never sends RX_READY(8) -> no RX data. We send it (Fidel10: RX_READY is what makes BSA deliver).
  *
  * Hook = swap ONE function pointer in the 0x2916 node (validated: key, original fn, invoker, manager);
- * our hook forwards AA bytes then calls the original. 'disarm' restores the pointer.
- * Scope: only the slot whose service string contains the AA UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66
- * (case-insensitive), optionally pinned to one phone (bdaddr) with 'arm AA:BB:CC:DD:EE:FF'.
+ * our hook routes supported AA/iAP2 bytes by service UUID then calls the original. 'disarm' restores the pointer.
+ * Scope: the AA UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66 or iAP2 UUID
+ * 00000000-deca-fade-deca-deafdecacaff (case-insensitive), optionally pinned to one phone
+ * (bdaddr) with 'arm AA:BB:CC:DD:EE:FF'. One service/phone is linked at a time.
  *
  * Control FIFO /run/ndg_aa/vbtd_cmd : status | arm [bdaddr] | disarm      Log: /run/ndg_aa/vbtd.log
- * When armed, a worker polls the slots every 200 ms. On an AA SPP slot appearing: RX_READY on its channel,
- * connect to /run/ndg_aa/spp.sock (= "SPP established" -> native starts and the HU sends the first WPP
- * VersionRequest; MurzzZ: never wait for the phone's first packet), then socket -> BrcmSpp_send.
+ * When armed, a worker polls the slots every 200 ms. On a supported SPP slot appearing, it connects the matching
+ * protocol endpoint, sends RX_READY on that channel, and routes the existing AA socket or CarPlay FIFO TX frames
+ * through BrcmSpp_send. AA then sends the first WPP VersionRequest; do not wait for the phone's first packet.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -60,6 +61,8 @@
 #define UIPC_REQ_RX_READY 8
 static const uint8_t RECV_ORIG[] = { 0x41,0x55,0x41,0x54,0x55,0x53,0x48,0x81,0xec,0x88,0x00,0x00 };
 static const char AAUUID[] = "4de17a00-52cb-11e6-bdf4-0800200c9a66";
+/* Wireless iAP2 control UUID used by the CarPlay reference's ListenSPP registration. */
+static const char IAP2UUID[] = "00000000-deca-fade-deca-deafdecacaff";
 
 static FILE *LOG; static pthread_mutex_t LK = PTHREAD_MUTEX_INITIALIZER;
 static void lg(const char *fmt, ...) {
@@ -81,9 +84,11 @@ static int str_read(uintptr_t sa, char *out, size_t cap) {
     if (h.len && sread((uintptr_t)h.p, out, h.len)) return -1;
     out[h.len] = 0; return 0;
 }
-static int has_aa_uuid(const char *s) {
+static int service_kind(const char *s) {
     char low[160]; size_t i; for (i = 0; s[i] && i < sizeof low - 1; i++) low[i] = tolower((unsigned char)s[i]); low[i] = 0;
-    return strstr(low, AAUUID) != NULL;
+    if (strstr(low, AAUUID) != NULL) return 1;
+    if (strstr(low, IAP2UUID) != NULL) return 2;
+    return 0;
 }
 
 static uintptr_t BASE;
@@ -97,22 +102,46 @@ static volatile uintptr_t *HOOK_SLOT; static evfn ORIG_RECV; static int ARMED, V
 static char PIN[24];                     /* optional bdaddr pin "aa:bb:…" (lowercase) */
 
 /* bridge state (shared between the BSA RX thread and our worker) */
-static volatile int CONN = -1, CH = -1, SOCK = -1;
+static volatile int CONN = -1, CH = -1, SOCK = -1, CP_RX = -1, ACTIVE_KIND = 0;
+static volatile unsigned long SESSION_GEN;
 static unsigned long RXB, TXB;
 
+/* CarPlay's iap2bt consumes the exact BT_HDR stream used by the reference vbtd tap:
+   {u16 event=UIPC_RX_DATA(3), u16 len, u16 offset=0, u16 layer_specific=channel, bytes}. */
+static void cp_rx_record(int fd, int ch, const uint8_t *data, size_t len) {
+    uint8_t rec[3008];
+    while (len) {
+        size_t n = len > sizeof rec - 8 ? sizeof rec - 8 : len;
+        rec[0] = 3; rec[1] = 0;
+        rec[2] = n & 0xff; rec[3] = (n >> 8) & 0xff;
+        rec[4] = rec[5] = 0;
+        rec[6] = ch & 0xff; rec[7] = (ch >> 8) & 0xff;
+        memcpy(rec + 8, data, n);
+        ssize_t w = write(fd, rec, n + 8);
+        if (w != (ssize_t)(n + 8)) { lg("CarPlay RX FIFO write failed (%zd/%zu): %s", w, n + 8, strerror(errno)); return; }
+        data += n; len -= n;
+    }
+}
+
 static void recv_hook(void *ev) {
-    if (ARMED && ev && SOCK >= 0) {
+    if (ARMED && ev && (SOCK >= 0 || CP_RX >= 0)) {
         uintptr_t e = (uintptr_t)ev, vp = 0;
         if (!sread(e, &vp, 8) && vp == EVVT) {
             char svc[160] = "", addr[32] = ""; uintptr_t data = 0; uint32_t len = 0;
             str_read(e + 0x30, svc, sizeof svc); str_read(e + 0x08, addr, sizeof addr);
             sread(e + 0x50, &data, 8); sread(e + 0x58, &len, 4);
             for (char *c = addr; *c; c++) *c = tolower((unsigned char)*c);
-            if (has_aa_uuid(svc) && (!PIN[0] || strcmp(PIN, addr) == 0) && data && len && len < 65536) {
+            uint8_t active_hdr[16]; char active_addr[24] = "";
+            if (CONN >= 0 && !sread(CB + (uintptr_t)CONN * SLOT, active_hdr, sizeof active_hdr))
+                snprintf(active_addr, sizeof active_addr, "%02x:%02x:%02x:%02x:%02x:%02x", active_hdr[3], active_hdr[4], active_hdr[5], active_hdr[6], active_hdr[7], active_hdr[8]);
+            if (ACTIVE_KIND && service_kind(svc) == ACTIVE_KIND && !strcmp(active_addr, addr) &&
+                (!PIN[0] || strcmp(PIN, addr) == 0) && data && len && len < 65536) {
                 static uint8_t buf[65536];
                 if (!sread(data, buf, len)) {
-                    size_t off = 0; int s = SOCK;
-                    while (off < len) { ssize_t w = send(s, buf + off, len - off, MSG_NOSIGNAL); if (w <= 0) break; off += w; }
+                    if (ACTIVE_KIND == 1 && SOCK >= 0) {
+                        size_t off = 0; int s = SOCK;
+                        while (off < len) { ssize_t w = send(s, buf + off, len - off, MSG_NOSIGNAL); if (w <= 0) break; off += w; }
+                    } else if (ACTIVE_KIND == 2 && CP_RX >= 0) cp_rx_record(CP_RX, CH, buf, len);
                     if (RXB == 0) { char hx[3 * 32 + 1] = ""; for (unsigned i = 0; i < len && i < 32; i++) sprintf(hx + 3 * i, "%02x ", buf[i]); lg("RX first bytes from phone (%u B): %s", len, hx); }
                     RXB += len;
                 }
@@ -159,7 +188,7 @@ static int resolve_and_find(int verbose) {
     return 0;
 }
 
-static int find_aa_slot(int verbose) {
+static int find_projection_slot(int verbose) {
     int hit = -1;
     for (int i = 0; i < NSLOT; i++) {
         uintptr_t s = CB + (uintptr_t)i * SLOT; uint8_t hdr[16]; char svc[160] = "";
@@ -167,9 +196,11 @@ static int find_aa_slot(int verbose) {
         if (!hdr[0]) { if (verbose) lg("  slot %d: free", i); continue; }
         str_read(s + 0x90, svc, sizeof svc);
         char a[24]; snprintf(a, sizeof a, "%02x:%02x:%02x:%02x:%02x:%02x", hdr[3], hdr[4], hdr[5], hdr[6], hdr[7], hdr[8]);
-        int aa = has_aa_uuid(svc) && (!PIN[0] || strcmp(PIN, a) == 0);
-        if (verbose) lg("  slot %d: in_use opened=%d bd=%s uipc_ch=%d svc='%s'%s", i, hdr[1], a, hdr[12], svc, aa ? "  <- AA" : "");
-        if (aa && hdr[1] && hit < 0) { hit = i; CH = hdr[12]; }
+        int kind = service_kind(svc);
+        int projection = kind && (!PIN[0] || strcmp(PIN, a) == 0);
+        if (verbose) lg("  slot %d: in_use opened=%d bd=%s uipc_ch=%d svc='%s'%s", i, hdr[1], a, hdr[12], svc,
+                        projection ? (kind == 1 ? "  <- Android Auto" : "  <- CarPlay iAP2") : "");
+        if (projection && hdr[1] && hit < 0) { hit = i; CH = hdr[12]; ACTIVE_KIND = kind; }
     }
     return hit;
 }
@@ -186,9 +217,11 @@ static void arm(const char *pin) {
     lg("arm: HOOKED 0x2916 %#lx -> recv_hook %p (pin=%s)", (unsigned long)cur, (void *)recv_hook, PIN[0] ? PIN : "any");
 }
 static void close_bridge(const char *why) {
+    __atomic_add_fetch(&SESSION_GEN, 1, __ATOMIC_SEQ_CST);
     int s = SOCK; SOCK = -1;
     if (s >= 0) { shutdown(s, SHUT_RDWR); close(s); lg("bridge: CLOSED (%s) phone->HU %lu B, HU->phone %lu B", why, RXB, TXB); }
-    CONN = -1; CH = -1;
+    if (CP_RX >= 0) { close(CP_RX); CP_RX = -1; lg("bridge: CLOSED CarPlay RX FIFO (%s)", why); }
+    CONN = -1; CH = -1; ACTIVE_KIND = 0;
 }
 static void disarm(void) {
     close_bridge("disarm");
@@ -200,14 +233,16 @@ static void disarm(void) {
 }
 
 static void *tx_thread(void *u) {   /* socket -> phone */
-    (void)u; uint8_t b[4096];
-    for (;;) {
+    unsigned long gen = (unsigned long)(uintptr_t)u; uint8_t b[4096];
+    while (gen == __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST)) {
         int s = SOCK, c = CONN; if (s < 0 || c < 0) break;
         struct pollfd p = { s, POLLIN, 0 }; int r = poll(&p, 1, 500);
         if (r == 0) continue;
         if (r < 0) break;
+        if (gen != __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST)) break;
         ssize_t n = recv(s, b, sizeof b, 0);
-        if (n <= 0) { close_bridge("native side closed"); break; }
+        if (n <= 0) { if (gen == __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST)) close_bridge("native side closed"); break; }
+        if (gen != __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST)) break;
         if (TXB == 0) { char hx[3 * 32 + 1] = ""; for (int i = 0; i < n && i < 32; i++) sprintf(hx + 3 * i, "%02x ", b[i]); lg("TX first bytes to phone (%zd B): %s", n, hx); }
         long rc = bSend((unsigned)c, b, (int)n);
         TXB += n;
@@ -216,25 +251,71 @@ static void *tx_thread(void *u) {   /* socket -> phone */
     return NULL;
 }
 
+static void *cp_tx_thread(void *u) {   /* CarPlay's fixed 1028-byte FIFO frames -> phone */
+    unsigned long gen = (unsigned long)(uintptr_t)u; uint8_t frame[1028]; size_t have = 0;
+    int fd = open("/run/iap2bt/tx", O_RDONLY | O_NONBLOCK);
+    if (fd < 0) { lg("CarPlay TX FIFO open failed: %s", strerror(errno)); return NULL; }
+    while (gen == __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST) && ACTIVE_KIND == 2 && CONN >= 0) {
+        struct pollfd p = { fd, POLLIN, 0 }; int pr = poll(&p, 1, 200);
+        if (pr <= 0) continue;
+        ssize_t r = read(fd, frame + have, sizeof frame - have);
+        if (r < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (r == 0) { have = 0; usleep(100000); continue; }  /* no writer; wait for iap2bt */
+        if (r < 0) continue;
+        have += (size_t)r;
+        if (have < sizeof frame) continue;
+        unsigned ch = frame[0] | ((unsigned)frame[1] << 8), n = frame[2] | ((unsigned)frame[3] << 8);
+        if (!n || n > 1024 || (int)ch != CH) lg("CarPlay TX FIFO refused frame ch=%u len=%u (active ch=%d)", ch, n, CH);
+        else if (gen == __atomic_load_n(&SESSION_GEN, __ATOMIC_SEQ_CST) && ACTIVE_KIND == 2 && CONN >= 0) {
+            long rc = bSend((unsigned)CONN, frame + 4, (int)n); TXB += n;
+            if (TXB == n) lg("CarPlay BrcmSpp_send(conn=%d, %u) -> %ld", CONN, n, rc);
+        }
+        have = 0;
+    }
+    close(fd);
+    return NULL;
+}
+
 static void *poll_thread(void *u) {
     (void)u;
     for (;;) {
         usleep(200000);
         if (!ARMED) continue;
-        int slot = find_aa_slot(0);
-        if (slot >= 0 && SOCK < 0) {
-            lg("SPP_CONNECTED: AA slot %d uipc_ch=%d -> RX_READY + linking to native", slot, CH);
-            find_aa_slot(1);
-            unsigned char ok = uIoctl((unsigned char)CH, UIPC_REQ_RX_READY, NULL);
-            lg("UIPC_Ioctl(ch=%d, RX_READY) -> %d", CH, ok);
-            int s = socket(AF_UNIX, SOCK_STREAM, 0); struct sockaddr_un a = { .sun_family = AF_UNIX };
-            snprintf(a.sun_path, sizeof a.sun_path, DIR_ "/spp.sock");
-            if (connect(s, (struct sockaddr *)&a, sizeof a) < 0) { lg("bridge: connect %s failed: %s (native 'start' not armed?) - retrying", a.sun_path, strerror(errno)); close(s); usleep(800000); continue; }
-            RXB = TXB = 0; CONN = slot; SOCK = s;
-            lg("bridge: LINKED slot %d <-> %s", slot, a.sun_path);
-            pthread_t t; pthread_create(&t, NULL, tx_thread, NULL); pthread_detach(t);
-        } else if (slot < 0 && SOCK >= 0) {
-            close_bridge("SPP slot gone (phone disconnected)");
+        /* Hold one chosen connection until its own slot closes. Do not switch workers if a
+           second phone/protocol opens another slot while the first projection is active. */
+        if (SOCK >= 0 || CP_RX >= 0) {
+            uint8_t hdr[16]; char svc[160] = "";
+            int live = CONN >= 0 && !sread(CB + (uintptr_t)CONN * SLOT, hdr, sizeof hdr) && hdr[0] && hdr[1];
+            if (live) { str_read(CB + (uintptr_t)CONN * SLOT + 0x90, svc, sizeof svc); live = service_kind(svc) == ACTIVE_KIND; }
+            if (!live) close_bridge("active SPP slot gone");
+            continue;
+        }
+        int slot = find_projection_slot(0);
+        if (slot >= 0) {
+            int kind = ACTIVE_KIND, ch = CH;
+            lg("SPP_CONNECTED: %s slot %d uipc_ch=%d -> linking protocol worker", kind == 1 ? "Android Auto" : "CarPlay iAP2", slot, ch);
+            find_projection_slot(1);
+            int s = -1; struct sockaddr_un a = { .sun_family = AF_UNIX };
+            if (kind == 1) {
+                snprintf(a.sun_path, sizeof a.sun_path, DIR_ "/spp.sock");
+                s = socket(AF_UNIX, SOCK_STREAM, 0);
+                if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a) < 0) {
+                    lg("bridge: connect %s failed: %s (native 'start' not armed?) - retrying", a.sun_path, strerror(errno));
+                    if (s >= 0) close(s); usleep(800000); continue;
+                }
+            } else {
+                s = open("/run/iap2bt/rx", O_WRONLY | O_NONBLOCK);
+                if (s < 0) { lg("bridge: CarPlay RX FIFO unavailable: %s - retrying", strerror(errno)); usleep(250000); continue; }
+            }
+            RXB = TXB = 0; CONN = slot; CH = ch; ACTIVE_KIND = kind;
+            unsigned long gen = __atomic_add_fetch(&SESSION_GEN, 1, __ATOMIC_SEQ_CST);
+            if (kind == 1) SOCK = s; else CP_RX = s;
+            /* Install the protocol endpoint before RX_READY: data can arrive as soon as the
+               Bluetooth stack is armed, and must not race into an unconnected worker. */
+            unsigned char ok = uIoctl((unsigned char)ch, UIPC_REQ_RX_READY, NULL);
+            lg("UIPC_Ioctl(ch=%d, RX_READY) -> %d", ch, ok);
+            lg("bridge: LINKED %s slot %d -> %s", kind == 1 ? "Android Auto" : "CarPlay iAP2", slot, kind == 1 ? a.sun_path : "/run/iap2bt/{rx,tx}");
+            pthread_t t; pthread_create(&t, NULL, kind == 1 ? tx_thread : cp_tx_thread, (void *)(uintptr_t)gen); pthread_detach(t);
         }
     }
     return NULL;
@@ -249,7 +330,7 @@ static void *cmd_thread(void *u) {
         line[strcspn(line, "\r\n")] = 0; if (!line[0]) continue;
         lg("cmd: %s", line);
         if (!VALID && strcmp(line, "status")) { lg("refused: landmarks not validated"); continue; }
-        if (!strcmp(line, "status")) { lg("status: base=%#lx armed=%d hook=%p bridge sock=%d conn=%d ch=%d rx=%lu tx=%lu", (unsigned long)BASE, ARMED, (void *)(HOOK_SLOT ? *HOOK_SLOT : 0), SOCK, CONN, CH, RXB, TXB); if (VALID) { resolve_and_find(1); find_aa_slot(1); } }
+        if (!strcmp(line, "status")) { lg("status: base=%#lx armed=%d hook=%p bridge sock=%d conn=%d ch=%d protocol=%s rx=%lu tx=%lu", (unsigned long)BASE, ARMED, (void *)(HOOK_SLOT ? *HOOK_SLOT : 0), SOCK, CONN, CH, ACTIVE_KIND == 1 ? "AA" : ACTIVE_KIND == 2 ? "CarPlay" : "none", RXB, TXB); if (VALID) { resolve_and_find(1); find_projection_slot(1); } }
         else if (!strncmp(line, "arm", 3)) arm(line[3] == ' ' ? line + 4 : NULL);
         else if (!strcmp(line, "disarm")) disarm();
         else lg("unknown command");

@@ -12,6 +12,7 @@ bash "$M/n-sound/build_nsound.sh" || echo "WARN: N Sound host tests did not all 
 bash "$M/ev-model/build_ev_aa_model.sh"
 bash "$M/aa-cluster-tbt/build_aa_nav.sh"
 bash "$M/android-auto/native/build_aa_native.sh"
+sh "$M/carplay/build_iap2bt.sh"
 bash "$M/screen/native/build_wrec.sh"
 echo "== third party (upstream source)"
 sh "$R/third_party/build_dropbear.sh"

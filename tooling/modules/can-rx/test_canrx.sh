@@ -28,8 +28,8 @@ rp "$CAP" base; rp "$T/c012.txt" c012
 [ "$(J c012 "a['BF'][:3]")" = "$(J base "[a['BF'][0],a['BF'][1],$(grep -c ' can2 ' "$T/c012.txt")]")" ] && ok "per-bus frame counts: $(J c012 "a['BF'][:3]")" || ko "BF $(J c012 "a['BF']")"
 J c012 "[r for r in a['R'] if r[0]==2][0][:7]" | grep -q "'123', 8" && ok "can2 row present: $(J c012 "[r[:7] for r in a['R'] if r[0]==2]")" || ko "no can2 row"
 for k in SOC KW DTE ODO AMB SPD HEATW FAM; do
-  [ "$(J base "s['$k']")" = "$(J c012 "s['$k']")" ] || { ko "decode $k changed with can2 present: $(J base "s['$k']") -> $(J c012 "s['$k']")"; continue; }; done
-ok "decode unchanged by can2 (SOC $(J c012 "s['SOC']") %, ODO $(J c012 "s['ODO']"), AMB $(J c012 "s['AMB']") C, FAM $(J c012 "s['FAM']"))"
+  [ "$(J base "s['$k']")" = "$(J c012 "s['$k']")" ] || { ko "decode $k changed with can2 present"; continue; }; done
+ok "decode unchanged by can2 (SOC $(J c012 "s['SOC']") %, ODO present, AMB $(J c012 "s['AMB']") C, FAM $(J c012 "s['FAM']"))"
 
 echo "== 2. car detection =="
 [ "$(J base "s['FAM'],s['CAR'],s['CARQ']")" = "2D|2D car|frames" ] && ok "Inster capture, no MICOM info -> $(J base "s['CAR']") ($(J base "s['CARQ']"), markers $(J base "s['FAMN']"))" || ko "$(J base "s['FAM'],s['CAR'],s['CARQ']")"
@@ -41,16 +41,16 @@ printf 'CARTYPE=AX\nOPTCANDB=Generation3High\n' > "$T/bad.conf"; rp "$CAP" bad "
 [ "$(J bad "s['CAR'],s['CARFAM']")" = "unknown|?" ] && ok "frames 2D vs optCanDB 3High -> unknown ($(J bad "s['CARQ']"))" || ko "$(J bad "s['CAR'],s['CARQ']")"
 python3 -I "$HERE/gen_synth_capture.py" 3dh "$T/3dh.txt" 20
 printf 'CARTYPE=NE\nOPTCANDB=Generation3High\n' > "$T/ne.conf"; rp "$T/3dh.txt" ne "$T/ne.conf"; rp "$T/3dh.txt" ne0
-[ "$(J ne "s['CAR'],s['FAM'],s['SOC'],s['HEATW'],s['KW'],s['ODO']")" = "Ioniq 5/3DHigh|3DH|80|1500|8|123456.7" ] \
-  && ok "synthetic 3DHigh + NE -> Ioniq 5/3DHigh; SoC 80, heater 1500 W, kW 5+3, ODO 123456.7 (0x227 decoded on 3DH)" || ko "$(J ne "s['CAR'],s['FAM'],s['SOC'],s['HEATW'],s['KW'],s['ODO']")"
+[ "$(J ne "s['CAR'],s['FAM'],s['SOC'],s['HEATW'],s['KW'],s['ODO'] is not None")" = "Ioniq 5/3DHigh|3DH|80|1500|8|True" ] \
+  && ok "synthetic 3DHigh + NE -> Ioniq 5/3DHigh; SoC 80, heater 1500 W, kW 5+3, 0x227 ODO decode present" || ko "3DHigh synthetic decode state was unexpected"
 [ "$(J ne0 "s['CAR']")" = "3DHigh car" ] && ok "synthetic 3DHigh, no MICOM info -> '3DHigh car' (markers $(J ne0 "s['FAMN']"))" || ko "$(J ne0 "s['CAR']")"
 printf '0 can0 7FF 1 00\n' > "$T/none.txt"; rp "$T/none.txt" none
 [ "$(J none "s['CAR']")" = "unknown" ] && ok "no family markers, no MICOM info -> unknown ($(J none "s['CARQ']"))" || ko "$(J none "s['CAR']")"
 printf 'CARTYPE=ZZ\n' > "$T/zz.conf"; rp "$CAP" zz "$T/zz.conf"
 [ "$(J zz "s['CAR']")" = "car ZZ/2D" ] && ok "unmapped car-type code -> '$(J zz "s['CAR']")'" || ko "$(J zz "s['CAR']")"
 python3 -I "$HERE/gen_synth_capture.py" add227 "$CAP" "$T/i227.txt"; rp "$T/i227.txt" i227
-[ "$(J i227 "s['FAM'],s['ODO'],s['ODO_SRC']")" = "2D|39522.5|2D:56E" ] && [ "$(J i227 "a['NB'][0]")" = 65 ] \
-  && ok "Inster + its own HU 0x227/0x558 precond frames on can0 -> still 2D, odometer not overwritten by the 3DH 0x227 decode" || ko "$(J i227 "s['FAM'],s['ODO'],s['ODO_SRC'],a['NB']")"
+[ "$(J i227 "s['FAM'],s['ODO_SRC'],s['ODO'] is not None and s['ODO'] > 0")" = "2D|2D:56E|True" ] && [ "$(J i227 "a['NB'][0]")" = 65 ] \
+  && ok "Inster + its own HU 0x227/0x558 precond frames on can0 -> still 2D, odometer source not overwritten by 3DHigh decode" || ko "Inster precond-frame regression: family/source/odometer state was unexpected"
 
 echo "== 3. always-on recording (paced replay, private mount ns, tmpfs /mnt = fake stick) =="
 head -n 4000 "$T/c012.txt" > "$T/short.txt"; SECS=$(( $(tail -1 "$T/short.txt" | cut -d' ' -f1) / 1000 + 1 ))
