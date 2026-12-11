@@ -19,7 +19,7 @@ only then translates it (`to3g()` in `tooling/modules/can-tx/ndg_cantx.c`).
 
 | Content | Inster / classic | 3D-High | Transformation | Source (AppNavi, file address) |
 |---|---|---|---|---|
-| Turn arrow, distance, bar | 0x115 | **0x4CC** | same byte order; d7 keeps the bar nibble, no tenths | `sendClusterTurnData_3GEN_Linux` 0x223a560 |
+| Turn arrow, distance, bar | 0x115 | **0x4CC** | distance u16 little-endian (`d4↔d5`); km: `d3=0xFF`, unit in low nibble (`SWN(d6)`), tenths in high nibble (`SWN(d7)`); far metres: `d3=0xFF`, `d6=0xF0`, `d7=0x00`; near metres (`0x0D`/`0x1F`/`0x19`): `d6=d7=0x00`; idle/no-turn (`0x08`/`0x02`): `d7=0x00` | `sendClusterTurnData_3GEN_Linux` 0x223a560 + car-verified on IONIQ 5/6 |
 | Lane-point distance, road event, bar | 0x123 | **0x640** | u16 fields little-endian (d0↔d1, d4↔d5), nibbles of d2 and d6 swapped, d3: 2-bit field to bits 0-1, 4-bit field to bits 4-7 | `sendClusterPatternDist_Linux` 0x2243cc0 (both branches) |
 | Destination distance / ETA | 0x1E7 | **0x4E8** | d0 nibbles swapped, distance little-endian, d6 bit fields mirrored (2+2+4 → 4+2+2) | `sendClusterSubInfoData_Linux` 0x226fa80 (both branches) |
 | Street / destination text (ISO-TP) | TP 0x49B | **TP 0x6E7** | same payload | `clusterInfoSendOnTimer` 0x2231b00 |

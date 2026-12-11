@@ -199,7 +199,13 @@ static const char *carword(const char *j){
 static uint16_t to3g(uint16_t id, const uint8_t c[8], uint8_t n[8]){
   memcpy(n,c,8);
   switch (id){
-  case 0x115: n[7]=c[7]&0xF0; return 0x4CC;                     /* sendClusterTurnData_3GEN: same order, no tenths nibble */
+  case 0x115:
+    if (c[0]==0x08 || c[0]==0x02){ n[7]=0; return 0x4CC; }      /* idle/clear or route-active no-turn */
+    n[4]=c[5]; n[5]=c[4];                                        /* 3D-High 0x4CC: distance little-endian */
+    if (c[6]>>4){ n[3]=0xFF; n[6]=SWN(c[6]); n[7]=SWN(c[7]); }   /* km: unit in low nibble, tenths in high nibble */
+    else if (c[0]!=0x0D && c[0]!=0x1F && c[0]!=0x19){ n[3]=0xFF; n[6]=0xF0; n[7]=0; } /* far metres */
+    else { n[6]=0; n[7]=0; }                                     /* near metres (0x0D/0x1F/0x19) */
+    return 0x4CC;
   case 0x123: n[0]=c[1]; n[1]=c[0]; n[2]=SWN(c[2]); n[3]=(uint8_t)(((c[3]>>6)&3)|((c[3]&0x0F)<<4)); n[4]=c[5]; n[5]=c[4]; n[6]=SWN(c[6]); return 0x640;
   case 0x1E7: n[0]=SWN(c[0]); n[4]=c[5]; n[5]=c[4]; n[6]=(uint8_t)(((c[6]&3)<<6)|(((c[6]>>2)&3)<<4)|((c[6]>>4)&0x0F)); return 0x4E8;
   case 0x227: n[3]=(uint8_t)((c[3]&7)<<5); n[4]=(uint8_t)((c[4]>>5)&7); return 0x0C7;   /* status<<5, connector in b0-2 */
