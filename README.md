@@ -132,10 +132,17 @@ EV6, …) use SCOURGE or usb2root. Check yours with the [Gen5W Quick Check](http
 Each jailbreak is a separate project with its own risks and instructions; follow theirs, and use the steps below only for
 the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/session.log`).
 
+### Download NDG
+
+- **Latest build from `main` (updated after each successful main build):** open the [main-branch build runs](actions/workflows/build.yml?query=branch%3Amain), select the newest successful run, then download **`ndg-stick`** under **Artifacts**. GitHub downloads it as a zip containing the ready-to-copy stick layout. Sign in with an account that can access this repository; Actions artifacts are temporary and can expire.
+- **Tagged release:** when one is published, its `NDG-<version>.zip` asset will be listed on [Releases](releases). A release is a versioned snapshot and does not change with ordinary pushes to `main`.
+
+For SINON and SCOURGE, extract the chosen build zip's contents into the USB stick's root, preserving the folder layout. SINON runs `payload.sh`; SCOURGE also uses the included root-level `run_stuff.sh`. For usb2root, the build supplies the `launchers/usb2root-payload.sh` helper, but you must paste its `ndg_start()` body into usb2root's `poc.sh` and build its `VarUpgrade`; see the instructions below. A future tagged release will carry the same launcher files as the Actions artifact.
+
 ### SINON (UNECE units) · tested
 [SINON](https://gitlab.com/lu.cy/sinon) on an Inster (EU, 260128) is the only combination tested on a car.
 1. Install SINON on the head unit by following the [SINON wiki](https://gitlab.com/lu.cy/sinon/-/wikis/home).
-2. Unzip `NDG-<version>.zip` into the root of the stick SINON runs from (so `payload.sh` sits in the root).
+2. Download the latest successful `ndg-stick` artifact as described above, or use a tagged `NDG-<version>.zip` if one is published, then unzip its contents into the root of the stick SINON runs from (so `payload.sh` sits in the root).
 3. Plug it in with the car on, or leave it in: SINON runs `payload.sh` at start-up and when the stick is plugged in.
 4. Optional: NDG Settings › Tweaks can hide the SINON row in Software information (the one persistent change; the
    original is saved on the stick, and "show it again" puts it back).
@@ -144,7 +151,8 @@ the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/sess
 [SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE) is validated by its authors on the Ioniq 5 (260128). The first root
 needs a Raspberry Pi in USB-gadget mode; see its README.
 1. Root the car with SCOURGE as its README describes.
-2. Unzip the NDG zip into the stick root. It already contains `run_stuff.sh`, the file SCOURGE runs, which starts
+2. Download the latest successful `ndg-stick` artifact as described above, or use a tagged `NDG-<version>.zip` if one is
+   published, and unzip its contents into the stick root. It contains `run_stuff.sh`, the file SCOURGE runs, which starts
    `payload.sh`.
 3. Plug it in. SCOURGE runs `run_stuff.sh` once per boot (and again only when its content changes); if it finds the
    stick before the car has mounted it, NDG starts as soon as the car mounts it, so the start-up notice may already be up.
@@ -153,7 +161,8 @@ needs a Raspberry Pi in USB-gadget mode; see its README.
 ### usb2root (non-UNECE units, e.g. Ioniq 5 260128) · untested with NDG
 [usb2root](https://github.com/CloudPapi/gen5w-s5w_l-usb2root) runs a script you build into a `VarUpgrade` file when the
 stick is plugged in. Its author tested it on an Ioniq 5 (260128); its update path does not exist on UNECE units.
-1. Copy the body of `ndg_start()` from `tooling/launchers/usb2root-payload.sh` (in the zip: `launchers/`) into the
+1. Download the latest successful `ndg-stick` artifact as described above, or use a tagged `NDG-<version>.zip` if one is
+   published. Copy the body of `ndg_start()` from `launchers/usb2root-payload.sh` in the downloaded archive into the
    `payload()` function of usb2root's `poc.sh`, and build `VarUpgrade` with usb2root's `encrypt_ter.py`.
 2. Put `VarUpgrade` in the root of the NDG stick, next to `payload.sh`.
 3. Plug it in (usb2root's README describes the engineering-menu step if it does not start by itself). NDG starts on
@@ -177,7 +186,10 @@ can still get in its way, or NDG in its way:
 If something misbehaves, the `session.log` of that plug says what NDG detected, did and refused.
 
 ## Install, use, remove
-1. Download `NDG-<version>.zip` from Releases (or build it, below) and unzip it onto the stick (above: per launcher).
+1. Download the [latest successful main build](actions/workflows/build.yml?query=branch%3Amain)
+   (`ndg-stick` under **Artifacts**) or a tagged release if one is available on [Releases](releases),
+   then follow the matching launcher instructions above. usb2root needs its helper copied into `poc.sh`; extracting the
+   archive alone does not install it.
 2. Plug it in with the car on (best: before starting the car).
 3. Open **Settings** and tap the green **NDG ▶** tile (top right).
 4. Remove: switch the car off and on **without the stick**: everything NDG did is gone. Pulling the stick while the car
@@ -236,7 +248,8 @@ python3 tooling/builds/ndgbuild.py zips dist         # NDG-<ver>.zip, checked (s
 - Our tools are built in `debian:jessie` (the in-process libraries must load into the car's older glibc) or statically.
 - dropbear (MIT), BusyBox (GPL-2.0) and tcpdump/libpcap (BSD) are built from their upstream release tarballs
   (`third_party/`); dropbear gets one documented patch. Releases include the BusyBox source.
-- `.github/workflows/build.yml` does all of this on every push and attaches the zips to tagged releases.
+- `.github/workflows/build.yml` builds on every push to `main` and attaches an `ndg-stick` download to each successful
+  run. Tagged releases also publish the versioned zip and BusyBox source.
 - Host tests (`tooling/modules/*/test*.sh`) replay a CAN capture from a real car, which is not published.
 - This repository is the working folder itself; `.gitignore` keeps private, vendor-derived and built files out, and
   `tooling/public/check_public.py` (also the pre-commit hook: `tooling/public/install-hooks.sh`) refuses a commit that

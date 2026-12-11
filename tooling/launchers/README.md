@@ -4,6 +4,11 @@ NDG's entry point is `payload.sh` at the stick root, which is what **SINON** run
 differently; these files bridge them. NDG records which launcher started it (`LAUNCHER=` in `/tmp/.ndg_car.conf`,
 `launcher:` in `session.log`) and hides SINON-only tweaks when SINON is not installed.
 
+## Get the files
+See [Download NDG](../../README.md#download-ndg) for the latest main build link, tagged release location, and access notes.
+
+For SINON and SCOURGE, extract the build archive contents to the USB stick root. usb2root uses the helper in `launchers/` as an input when building its own `VarUpgrade`; it is not installed by extracting the NDG archive. A future tagged release will contain the same stick files as the Actions artifact.
+
 | Jailbreak | For which head units (their own docs) | What it runs | NDG file | Status with NDG |
 |---|---|---|---|---|
 | SINON | UNECE `S5W_L` (tested: Inster, 260128) | `payload.sh` (stick root), at boot / plug | – | the reference launcher, used on the car |
@@ -11,6 +16,9 @@ differently; these files bridge them. NDG records which launcher started it (`LA
 | usb2root | Ioniq 5 260128 (non-UNECE); the `TER` VarUpgrade path is absent on UNECE units | your `poc.sh` `payload()`, encrypted into `VarUpgrade`, when the stick is plugged in | `launchers/usb2root-payload.sh` (paste into `payload()`) | checked against usb2root's `poc.sh`; never run on a car |
 
 ## Notes per launcher
+- **SINON:** put the extracted stick layout on the USB drive SINON watches. It runs root-level `payload.sh` at boot and on plug-in.
+- **SCOURGE:** put the extracted stick layout on its USB drive. Root-level `run_stuff.sh` is included and launches `payload.sh` using SCOURGE's loader contract.
+- **usb2root:** from the extracted layout, use `launchers/usb2root-payload.sh`; copy its `ndg_start()` body into `payload()` in usb2root's `poc.sh`, then create and place usb2root's `VarUpgrade` as its own README describes. Keep the NDG files, including `payload.sh`, at the USB root.
 - **SCOURGE** runs `run_stuff.sh` in the foreground and logs its output to `/rw_data`, so NDG's launcher returns at once
   and starts NDG detached. At early boot SCOURGE may find the stick before the car has mounted it: it mounts it itself
   (`/run/initial_root_usb`) and unmounts it when `run_stuff.sh` returns, and its md5 gate will not run us again from the
