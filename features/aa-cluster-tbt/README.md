@@ -4,6 +4,7 @@
 showed flicker to the compass, jittery distances and a blank destination page. Causes found and fixed host-side (see "Drive 1"
 below). A later on-car report (flicker off / loading-state on long straights + before turns / junction flicker) is addressed in
 "Round 4" (`fix/tbt-cluster-flicker`, host-tested). The fixes are NOT yet deployed or driven.** Approved by the maintainer (late), see the scope below.
+**Open future work:** patch AppNavi so it stops sending its "no route" interruption while a route is underway (today we only re-send over it reactively) — see the TODO section after Round 4.
 
 ## What
 While Android Auto (wired or wireless) is guiding, the cluster's navigation page shows what the phone says: turn arrow,
@@ -254,6 +255,38 @@ Still honest: not yet driven on-car. The far-hold deliberately keeps the last fa
 if Maps re-routes to a different turn without a distance the hold shows the previous arrow until a new arrow+distance
 arrives (bounded by the 2.5 s grace for a changed maneuver and `AA_TBT_HOLD_S` otherwise). A real drive should confirm the
 hold window feels right and that MICOM latches the keep-alive.
+
+## TODO (future work): stop AppNavi sending its "no route" interruption while our route is underway
+**Reported on-car (maintainer):** while Android Auto is guiding and we are mirroring the arrow, **AppNavi (the factory
+nav, still running) occasionally sends its own "no navigation route set" / no-route frames** — its `0x115` type `08`
+(compass) and matching `0x1E7` — which **overwrite our arrow** on the cluster until our next frame (on-car: up to a ~25 s
+blank). That is a pointless interruption when a route *is* underway via AA.
+
+Today we handle this **reactively**: the `hu_can_tx` eavesdrop records whatever any app last sent as `0x115/0x123/0x1E7`
+into `/tmp/.ndg_hu_15/23/e7`, and `CANService nav-follow` notices AppNavi's no-route frame landing over ours and
+**re-sends ours** (`ndg_cantx.c` ~L243; `payload.sh` ~L509). That only works when the eavesdrop policy actually loaded
+(unreliable), and it still lets AppNavi's frame flash on the cluster for one interval before we correct it — a visible
+blip. The Round-4 keep-alive (`AA_TBT_REFRESH_S`) shortens the window but does not remove the race.
+
+**The proper fix (not yet done):** patch AppNavi so it does **not** emit the no-route `0x115 08`/`0x1E7` interruption
+while a route is underway (ours or its own). Candidate approach, to be RE'd on the 260128 AppNavi (same binaries as
+MurzzZ):
+- Find where AppNavi decides to send the "no route / clear" cluster frame — likely in
+  `FrameCluster::ClusterUpdate` / `NaviDrivingAssistManager::sendClusterTurnData_Linux` (the senders decoded in
+  `CLUSTER-MESSAGES.md` / `CLUSTER-IDS-APPNAVI.md`), gated on AppNavi's own "has active route" state.
+- Either (a) a **non-persistent in-process patch** (like our other shims: inject into AppNavi, suppress the no-route
+  `SendILNaviCluster`/`SetCANMicomRecv` call for `0x115`/`0x1E7` when `AA_CLUSTER_TBT` is active and we are following), or
+  (b) force AppNavi's internal "route active" flag true while AA guides so it never emits the clear. (a) is cleaner and
+  matches the non-persistent rule; (b) risks side effects elsewhere in AppNavi.
+- Constraints: NON-PERSISTENT (RAM-only, revert on unplug/reboot), only while `AA_CLUSTER_TBT=1` and AA is guiding, and
+  it must restore AppNavi's normal behaviour the moment we stop following (so the factory nav still clears the cluster
+  when *it* should). Capture AppNavi's exact no-route send (hu_can_tx) first to confirm the call site.
+- Benefit over the reactive re-send: removes the race and the ~25 s blank entirely, and lets us drop (or keep as a
+  belt-and-braces) the `hu_last()` re-send + the keep-alive, which exist only to paper over this.
+
+Scope/approval: this is a **read-of-AppNavi + an in-process suppression of frames AppNavi already sends on its own**, not
+a new CAN ID or a new value — it only *stops* an existing frame. Still, RE + an explicit go-ahead before injecting into
+AppNavi, same as every other shim.
 
 ## Lane guidance on the cluster (approved): icon numbering found, mapping NOT confirmed, so nothing is sent yet
 AppNavi RE (AppNavi 260127, Ghidra; decompiles in `tmp/ghidra_navcluster/out/`):
