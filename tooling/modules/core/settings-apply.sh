@@ -20,6 +20,9 @@ OLD_EV=$(get AA_EV_MODEL)
 OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND)
 # <<< mod:aa-cluster-tbt
 # <<< mod:android-auto
+# >>> mod:profile
+OLD_PDAW=$(get PROFILE_DAW); OLD_PSLW=$(get PROFILE_SLW)
+# <<< mod:profile
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
 KEYS=$( { sed -n 's/^\([A-Z][A-Z0-9_]*\)=[0-9]*.*/\1/p' "$RAMC" 2>/dev/null; ls "$PD" 2>/dev/null | sed -n 's/^\([A-Z][A-Z0-9_]*\)_[0-9]*$/\1/p'; } | sort -u )
@@ -74,4 +77,11 @@ if [ "$W_NEW" != "$W_OLD" ]; then
 # <<< mod:aa-cluster-tbt
 [ $RC = 1 ] && { ( unset NDG_NO_SBUS; sh "$NDG_MODS/android-auto/restart-projection.sh" ) >/dev/null 2>&1 </dev/null & echo "restart projection started: it re-arms every enabled feature" >>"$L"; }
 # <<< mod:android-auto
+# >>> mod:profile
+# Auto-apply profile changed in the hub: re-run apply (reads the new PROFILE_* choices; while gated it logs what it would
+# send and sends nothing). Runs even when turned back to "leave" so the log reflects the current intent.
+PDAW=$(get PROFILE_DAW); PSLW=$(get PROFILE_SLW)
+if [ "$PDAW" != "$OLD_PDAW" ] || [ "$PSLW" != "$OLD_PSLW" ]; then
+  ( sh "$NDG_MODS/profile/apply.sh" ) >/dev/null 2>&1 </dev/null & echo "profile: PROFILE_DAW=$PDAW PROFILE_SLW=$PSLW (apply queued; USM transmit gated off -> nothing sent to the car)" >>"$L"; fi
+# <<< mod:profile
 sync; exit 0

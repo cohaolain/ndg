@@ -366,6 +366,15 @@ if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; then
   echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0}: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
 fi
 # <<< mod:aa-cluster-tbt
+# >>> mod:profile
+# Auto-apply profile (vehicle settings the car turns on at start): re-apply the user's choice at plug. Only runs if the
+# user set at least one override; while the USM write is gated off it just logs what it would send and sends nothing.
+if [ "$(setv PROFILE_DAW)" != 0 ] || [ "$(setv PROFILE_SLW)" != 0 ]; then
+  ( sh "$CODE/modules/profile/apply.sh" ) >/dev/null 2>&1 </dev/null &
+  echo "profile: PROFILE_DAW=$(setv PROFILE_DAW) PROFILE_SLW=$(setv PROFILE_SLW): apply queued at plug (USM transmit gated off: logs intended changes, sends nothing)" >>"$L"
+  stamp "profile apply queued"
+fi
+# <<< mod:profile
 # >>> mod:android-auto
 # Wireless AA hotspot password: per stick, random, kept on the stick (.ndg_aa_psk). The phone gets it over Bluetooth at
 # every connection, so it never has to be typed. Exported, so every later start (hub taps via the runner) uses it.
