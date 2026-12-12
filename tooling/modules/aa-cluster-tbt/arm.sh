@@ -20,8 +20,8 @@
 #   ETA, lanes, waypoints), wired and wireless. AA_TBT_VER16=1 (old: via the wireless helper only) is no longer needed.
 . "$(dirname "$0")/../_common.sh"
 BIN="$NDG_CODE/bin"; SO=aa_nav.so
-EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718
-EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267
+EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563
+EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865
 SLOG=/tmp/aa_nav.log; FIFO=/tmp/aa_nav.cmd; REC=/tmp/.ndg_aa_nav.json; CONF=/tmp/aa_nav.conf
 pidof1(){ for p in $(pidof "$1" 2>/dev/null); do echo "$p"; return; done; }
 mark(){ echo "### $*" >>"$L"; printf '%s %s\n' "$(ts)" "$*" > /tmp/.ndg_aa_tbt_status 2>/dev/null; }
@@ -56,7 +56,7 @@ grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || grep -q '^AA_
   || { mark "REFUSED: neither AA_CLUSTER_TBT=1 nor AA_PRECOND=1/2 (hub > Android Auto)"; finish 2; }
 for pair in "libreceiver-lib.so $EXP_RCV" "liblinux-head-unit.so $EXP_LHU"; do set -- $pair
   got=$(sha256sum "/app/lib/$1" 2>/dev/null | cut -c1-64)
-  [ "$got" = "$2" ] && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: /app/lib/$1 differs from the validated 260128 build (got $got)"; finish 2; }; done
+  case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: /app/lib/$1 differs from the validated 260128/260319 builds (got $got)"; finish 2; }; done
 for f in ndg_inject "$SO" CANService; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${AA_NAV_WAIT:-60}; i=0
 # 0.5 s polls: a wired phone can connect seconds after AppProjection starts; arm before that

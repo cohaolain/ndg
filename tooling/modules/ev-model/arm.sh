@@ -27,7 +27,7 @@
 . "$(dirname "$0")/../_common.sh"
 
 BIN="$NDG_CODE/bin"
-EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718
+EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563
 SO=ev_aa_model.so
 CONF=/tmp/ev_aa_model.conf
 FIFO=/tmp/ev_aa_model.cmd
@@ -85,7 +85,7 @@ nprobe(){ [ -f "$(dirname "$0")/../android-auto/_aa_notice_probe.sh" ] && sh "$(
 nprobe "85-before-ev-inject"
 v1_cleanup
 got=$(sha256sum /app/lib/libreceiver-lib.so 2>/dev/null | cut -c1-64)
-[ "$got" = "$EXP_RCV" ] && echo "  fingerprint OK  /app/lib/libreceiver-lib.so" >>"$L" || { mark "REFUSED: libreceiver-lib.so differs from the validated 260128 build (got $got)"; finish 2; }
+case ",$EXP_RCV," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/libreceiver-lib.so" >>"$L" || { mark "REFUSED: libreceiver-lib.so differs from the validated 260128/260319 builds (got $got)"; finish 2; }
 for f in ndg_inject "$SO"; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${EV_AA_WAIT:-60}; i=0
 # 0.5 s polls: a wired phone can connect seconds after AppProjection starts; arm before that
