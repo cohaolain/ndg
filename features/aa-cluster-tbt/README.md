@@ -2,7 +2,8 @@
 
 **Status: 🧪 driven on-car once (city). It worked: arrows, distances, bar and street text were shown. The drive
 showed flicker to the compass, jittery distances and a blank destination page. Causes found and fixed host-side (see "Drive 1"
-below). The fixes are NOT yet deployed or driven.** Approved by the maintainer (late), see the scope below.
+below). A later on-car report (flicker off / loading-state on long straights + before turns / junction flicker) is addressed in
+"Round 4" (`fix/tbt-cluster-flicker`, host-tested). The fixes are NOT yet deployed or driven.** Approved by the maintainer (late), see the scope below.
 
 ## What
 While Android Auto (wired or wireless) is guiding, the cluster's navigation page shows what the phone says: turn arrow,
@@ -212,6 +213,47 @@ the stick is **0 bytes** (see below).
 - **0x8007 pairing fixed:** entry i belongs to 0x8006 destination i. On a route with a stop, Maps sends only the next one. The
   cluster destination page then shows **the next stop with its own name** (`dest_kind` "next stop"), never the next stop's
   distance under the final destination's name. With every entry present it shows the final destination.
+
+## Round 4 (flicker / loading state on long straights, `fix/tbt-cluster-flicker`, host-tested): why the arrow kept dropping, and the fixes
+Reported on-car (maintainer): the mirrored turn-by-turn **flickers off**, and the cluster spends a lot of time in a
+**loading / "no turn" state with invalid-looking data, especially on long straight stretches and a long way before a
+turn**; **complex junction diagrams sometimes flicker**.
+
+Root causes in `CANService nav-follow` (`ndg_cantx.c`):
+- **The no-turn fall-through was hit far too often.** A step is drawn only when `aa_arrow()` succeeds **and** the phone
+  sends a distance (`has = aa_arrow() && n.dist>=0`). Google Maps omits the distance on long "continue"/far steps (proto3
+  drops a value it treats as unchanged / far), and a torn or late record carries no distance either. With no distance,
+  after the 2.5 s re-route grace the follower fell through to `NAV_NOTURN` (`0x115 02 … F0`, "route active, no turn"). On a
+  long straight or a long way before a turn that is *most of the time*, so the cluster kept dropping the arrow to the no-turn
+  frame and re-acquiring it — the flicker, and the "loading"/no-turn look.
+- **Near↔far flip-flop re-rendered the junction diagram.** The near (junction) vs far layout switched on a *single* sample
+  as the distance jittered across the 400 m threshold (GPS noise approaching a junction), redrawing the diagram each time.
+- **The keep-alive was effectively off.** `AA_TBT_REFRESH_S` shipped as `0` in `ndg-settings.default.conf` (even though the
+  module default is 2), so on a long static stretch with nothing changing, MICOM could drop the last frame and the arrow
+  vanished with nothing to re-assert it.
+
+Fixes (nav-follow display logic only — **no new CAN IDs, no wider TX surface**: the build audit still passes with the same
+`{0x4E8,0x4CC,0x115,0x123,0x1E7,0x227,0x558}` + TP `0x49B` allowlist and the same three D-Bus call sites):
+- **Far-arrow hold.** A valid maneuver with no fresh distance now **re-draws the same arrow** from the last good state (last
+  shown distance, near/far layout) for up to **`AA_TBT_HOLD_S`** (default 600 s) instead of flipping to the no-turn frame.
+  Only a *genuine* "no arrow for this step" (depart / merge / destination) past the 2.5 s grace still falls through to
+  `NAV_NOTURN`. New `smooth_t` fields (`arrow_ok`/`arrow_mv`/`arrow`) remember the last valid arrow so a momentary distance
+  dropout never clears it. Values are still only ever the phone's own (we re-show what it last told us, we invent nothing).
+- **Near↔far dwell + wider hysteresis.** `NEAR_OUT_M` 450 → 600 and a 4 s dwell (`near_since`) before the opposite layout is
+  drawn (kept across a re-road when the band is unchanged) → no junction flip-flop on distance jitter.
+- **Keep-alive default on.** `AA_TBT_REFRESH_S` shipped default `0` → `2` s so MICOM holds the arrow on long static stretches.
+  New `AA_TBT_HOLD_S` setting registered (`600`; `0` = old grace-only behaviour).
+
+Host verification (dry-run follower, `CLOCK_MONOTONIC` record):
+- far left turn 1200 m, then the phone stops sending distance → the follower logs `same step has no fresh distance … holding
+  the left arrow … no flip to no-turn` and keeps re-sending the **same** `0x115` left arrow (`held, far-arrow`) on the
+  keep-alive; **no** `02 … F0` no-turn frame appears; the distance resumes cleanly when it returns.
+- distance jitter 420 → 380 → 430 → 390 m across the 400 m line → a **single** far→near transition, no flip-flop.
+
+Still honest: not yet driven on-car. The far-hold deliberately keeps the last far arrow during a genuine long guidance gap;
+if Maps re-routes to a different turn without a distance the hold shows the previous arrow until a new arrow+distance
+arrives (bounded by the 2.5 s grace for a changed maneuver and `AA_TBT_HOLD_S` otherwise). A real drive should confirm the
+hold window feels right and that MICOM latches the keep-alive.
 
 ## Lane guidance on the cluster (approved): icon numbering found, mapping NOT confirmed, so nothing is sent yet
 AppNavi RE (AppNavi 260127, Ghidra; decompiles in `tmp/ghidra_navcluster/out/`):
