@@ -6,7 +6,7 @@
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 NDG_DIR="${NDG_DIR:-$(cd "$(dirname "$0")" && pwd)}"; NDG_CODE="$(cd "$NDG_DIR/../.." && pwd)" # code (RAM copy since)
 USB_ROOT="${USB_ROOT:-$(cat /tmp/.ndg_stick_dir 2>/dev/null)}"; [ -n "$USB_ROOT" ] || USB_ROOT="$NDG_CODE"   # the stick (the frame log)
-EXP_CANSERVICE=48e8b5f71db588de609a98ff2db7f2c639e23d46c9442248923317a19e5013e8   # rewritten by build_cantx.sh
+EXP_CANSERVICE=e6e5e72d6f61719d96e17f57c45d9fa5ddc9b820e1387a4553fd91ee3eb9665d   # rewritten by build_cantx.sh
 PARAMDIR=/tmp/.ndg_tap/cantx          # page -> tap parameters (atime channel; inside the strictatime tap tmpfs)
 HOLDPID=/tmp/.ndg_cantx.hold.pid; WATCHPID=/tmp/.ndg_cantx.watch.pid
 ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }

@@ -804,9 +804,16 @@ static int aa_to_man(int t){
    data is recomputed every >= 500 ms and 0x115 / 0x1E7 / text are sent ONLY WHEN THEY CHANGE (memcmp against the last
    frame); MICOM holds the last frame. The distance shown is the HU's own display rounding. We do the same: */
 #define FOLLOW_GRACE_MS 2500   /* a step with no cluster arrow / no distance keeps the last arrow this long (re-route blips) */
+/* A valid maneuver whose DISTANCE is momentarily missing (proto3 omits it; a torn/late message) must NOT drop the arrow to
+   the "route active, no turn" frame -- that is what makes the cluster flicker to a loading/no-turn state on long straights and
+   a long way before a turn. We keep the known arrow (with its last distance) for up to FOLLOW_HOLD_MS, far longer than the
+   re-route grace, because a far turn legitimately stays the same for minutes. Only a sustained genuine "no arrow for this step"
+   (depart/merge/destination) past FOLLOW_GRACE_MS falls through to NAV_NOTURN. */
+#define FOLLOW_HOLD_MS  600000 /* keep a known arrow with no fresh distance this long (10 min): a far turn barely changes */
 #define SMOOTH_UP_MS    3000   /* a small distance INCREASE (GPS jitter) must persist this long before it is shown */
 #define NEAR_IN_M        400   /* near (junction) layout below 400 m (MurzzZ) ... */
-#define NEAR_OUT_M       450   /* ... and back to far only at >= 450 m (hysteresis) */
+#define NEAR_OUT_M       600   /* ... and back to far only at >= 600 m: a wide hysteresis band stops near<->far flip-flop */
+#define NEARFAR_DWELL_MS 4000  /* once near or far is chosen it must hold this long before the opposite layout is drawn */
 typedef struct { int ok, rb; uint8_t tn, tf, dir; char name[64]; } arrow_t;
 static const uint8_t RB_DIR[12]={0x00,0x06,0,0x0C,0x12,0,0x18,0,0x1E,0x24,0,0x2A};   /* exit k -> direction (7.5 deg units) */
 static const char *RB_NAME[12]={"straight on","slight right","","right","sharp right","","back (U)","","sharp left","left","","slight left"};
@@ -845,8 +852,11 @@ static void follow_frames(const arrow_t *a, int near, unsigned long held_m, unsi
   f115[4]=(uint8_t)((whole>>8)&0xFF); f115[5]=(uint8_t)(whole&0xFF); f115[6]=(uint8_t)(unit<<4); f115[7]=(uint8_t)tenth;
   unsigned long bar = near ? (held_m*100+399)/400 : 0; if (near && bar<1) bar=1; if (bar>100) bar=100;
   f123[0]=f123[1]=f123[2]=0xFF; f123[4]=0xFF; f123[5]=0xFF; f123[7]=(uint8_t)bar; }
-/* per-step distance smoothing: decreases at once, big jumps (re-route) at once, small increases only after SMOOTH_UP_MS */
-typedef struct { int have, mv, angle, near, dvalid; char road[100]; long h, up_since; unsigned long dw; unsigned du, dt; } smooth_t;
+/* per-step distance smoothing: decreases at once, big jumps (re-route) at once, small increases only after SMOOTH_UP_MS.
+   near_since = when the current near/far layout was chosen (dwell, anti flip-flop); arrow + arrow_mv = the last VALID arrow we
+   drew, so a step whose distance is momentarily missing re-uses it (far-turn hold) instead of dropping to the no-turn frame. */
+typedef struct { int have, mv, angle, near, dvalid; char road[100]; long h, up_since; unsigned long dw; unsigned du, dt;
+                 long near_since; int arrow_ok, arrow_mv; arrow_t arrow; } smooth_t;
 /* 0x1E7 with the phone's local ETA (HH:MM). Destination units switch at 1000 m (MurzzZ s7). */
 static void dest_frame_hm(unsigned long dm, int hh, int mm, uint8_t f[8]){
   memset(f,0,8); unsigned long unit = dm>=1000, whole = unit ? dm/1000 : dm, tenth = unit ? (dm%1000)/100 : 0;
@@ -977,16 +987,28 @@ static int nav_follow(int for_s){
       if (strncmp(lastwhy,"GO",2)){ logf_("nav-follow: GO - %s",why); snprintf(lastwhy,sizeof lastwhy,"GO"); textoff=0; destlog=0; }
       int rb_on = setting_int("AA_TBT_ROUNDABOUT",1)!=0;
       long refresh_ms = (long)setting_int("AA_TBT_REFRESH_S",2)*1000; /* : 2 s keep-alive (AppNavi overwrites) */ if (refresh_ms>60000) refresh_ms=60000;
-      arrow_t ar; int has = aa_arrow(&n,rb_on,&ar) && n.dist>=0;
+      long hold_ms = (long)setting_int("AA_TBT_HOLD_S",FOLLOW_HOLD_MS/1000)*1000; if (hold_ms<0) hold_ms=0; if (hold_ms>3600000L) hold_ms=3600000L;
+      arrow_t ar; int arrow_valid = aa_arrow(&n,rb_on,&ar);
+      int has = arrow_valid && n.dist>=0;
+      /* A valid arrow whose distance is momentarily missing (or the same maneuver we are already showing, with a torn/late
+         distance): hold it, don't flip to the no-turn frame. This is the long-straight / far-before-a-turn flicker fix. */
+      int same_step = sm.have && sm.arrow_ok && arrow_valid && sm.arrow_mv==n.mv && sm.angle==n.angle && !strcmp(sm.road,n.road);
+      int hold_far  = hold_ms>0 && arrow_valid && n.dist<0 && sm.have && sm.arrow_ok && sm.dvalid && (same_step || sm.arrow_mv==n.mv)
+                      && cyc-t_arrow < hold_ms;
       uint8_t f115[8], f123[8]; char w[200];
       if (has){
         long r=n.dist;
         if (!sm.have || sm.mv!=n.mv || sm.angle!=n.angle || strcmp(sm.road,n.road)){        /* a new step: start clean */
+          long keep_since = sm.have ? sm.near_since : 0; int keep_near = sm.have ? sm.near : (r<NEAR_IN_M);
           memset(&sm,0,sizeof sm); sm.have=1; sm.mv=n.mv; sm.angle=n.angle; snprintf(sm.road,sizeof sm.road,"%s",n.road);
-          sm.h=r; sm.up_since=-1; sm.near = r<NEAR_IN_M; }
+          sm.h=r; sm.up_since=-1;
+          sm.near = r<NEAR_IN_M; sm.near_since = (keep_since && keep_near==sm.near) ? keep_since : cyc; }  /* keep dwell across a re-road if the band didn't change */
         else if (r<=sm.h || r-sm.h > (sm.h/5>50?sm.h/5:50)){ sm.h=r; sm.up_since=-1; }
         else { if (sm.up_since<0) sm.up_since=cyc; if (cyc-sm.up_since>=SMOOTH_UP_MS){ sm.h=r; sm.up_since=-1; } }
-        if (sm.near){ if (sm.h>=NEAR_OUT_M) sm.near=0; } else if (sm.h<NEAR_IN_M) sm.near=1;
+        /* near<->far only after a dwell AND a wide hysteresis band: stops junction-diagram flip-flop near the threshold */
+        if (cyc-sm.near_since>=NEARFAR_DWELL_MS){
+          if (sm.near){ if (sm.h>=NEAR_OUT_M){ sm.near=0; sm.near_since=cyc; } }
+          else if (sm.h<NEAR_IN_M){ sm.near=1; sm.near_since=cyc; } }
         unsigned long dw; unsigned du, dt; const char *src;
         if (sm.h==r && phone_disp(&n,&dw,&du,&dt)){ src="as Maps shows it"; sm.dw=dw; sm.du=du; sm.dt=dt; sm.dvalid=1; }
         else if (sm.h!=r && sm.dvalid){ dw=sm.dw; du=sm.du; dt=sm.dt; src="held: small increase"; }
@@ -994,13 +1016,23 @@ static int nav_follow(int for_s){
         follow_frames(&ar,sm.near,(unsigned long)sm.h,dw,du,dt,f115,f123);
         char shown[24]; if (du) snprintf(shown,sizeof shown,"%lu.%u km",dw,dt); else snprintf(shown,sizeof shown,"%lu m",dw);
         snprintf(w,sizeof w,"nav-follow %s %ld m, shows %s (%s; %s; AA type %d)",ar.name,r,shown,src,sm.near?"near":"far",n.mv);
+        sm.arrow_ok=1; sm.arrow_mv=n.mv; sm.arrow=ar;
         t_arrow=cyc; arrow_up=1; holdlog=0; }
+      else if (hold_far){
+        /* known arrow, distance momentarily gone: redraw the SAME arrow from our last good state (no flip to no-turn) */
+        unsigned long dw=sm.dw; unsigned du=sm.du, dt=sm.dt;
+        follow_frames(&sm.arrow,sm.near,(unsigned long)sm.h,dw,du,dt,f115,f123);
+        if (!holdlog){ logf_("nav-follow: %s has no fresh distance (AA type %d '%s') - holding the %s arrow (last %s) up to %ld s, no flip to no-turn",
+                             same_step?"same step":"maneuver",n.mv,n.road,sm.arrow.name,du?"km":"m",hold_ms/1000); holdlog=1; }
+        snprintf(w,sizeof w,"nav-follow %s (held, far-arrow, %s)",sm.arrow.name,sm.near?"near":"far");
+        t_arrow=cyc; arrow_up=1; }
       else if (arrow_up && cyc-t_arrow < FOLLOW_GRACE_MS){
         memcpy(f115,l115,8); memcpy(f123,l123,8);                                   /* re-route / depart blip: keep it */
         if (!holdlog){ logf_("nav-follow: step without a cluster arrow (AA type %d '%s', distance %ld) - keeping the last arrow up to %d ms",
                              n.mv,n.road,n.dist,FOLLOW_GRACE_MS); holdlog=1; }
         snprintf(w,sizeof w,"nav-follow (held)"); }
       else {
+        sm.arrow_ok=0;
         int noturn = setting_int("AA_TBT_NOTURN",1)!=0;
         memcpy(f115,noturn?NAV_NOTURN:NAV_CLEAR,8); memcpy(f123,BAR_IDLE,8);
         int isrb = n.mv>=30 && n.mv<=35;
