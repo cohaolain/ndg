@@ -29,6 +29,26 @@ if [ "${NDG_RT:-0}" != 1 ] && [ "${NDG_SWITCHED:-0}" != 1 ] && [ -f "$HERE/ndg-s
   fi
 fi
 ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
+# ---- EARLY single-instance guard for a FRESH plug (before any expensive bring-up). On slower head units (e.g. fw 240710,
+# issue #3) SINON fires payload.sh many times in quick succession; copying the build to RAM takes a few seconds, so the
+# PID lock far below (it only guards the slow recon/Wi-Fi sections) is reached too late and 10+ runners/CAN decoders/hub
+# binds pile up. This atomic mkdir lock stops that at the very top. It engages ONLY on a brand-new plug: the same session
+# re-entering payload.sh (RAM stage NDG_RT=1 keeps the SAME pid across exec; build switch NDG_SWITCHED=1; recon sub-run
+# NDG_RECON_ONLY=1) is NOT a new plug and passes straight through. A dead/stale holder is stolen so a reboot can't wedge it.
+if [ "${NDG_RT:-0}" != 1 ] && [ "${NDG_SWITCHED:-0}" != 1 ] && [ "${NDG_RECON_ONLY:-0}" != 1 ]; then
+  NDG_PLUGLOCK=/tmp/.ndg_plug.lock
+  while ! mkdir "$NDG_PLUGLOCK" 2>/dev/null; do
+    _hp=$(cat "$NDG_PLUGLOCK/pid" 2>/dev/null)
+    if [ -n "$_hp" ] && [ "$_hp" != "$$" ] && [ -d "/proc/$_hp" ] && tr '\0' ' ' <"/proc/$_hp/cmdline" 2>/dev/null | grep -q payload.sh; then
+      exit 0   # another fresh plug is already bringing the session up; this duplicate trigger does nothing
+    fi
+    rm -rf "$NDG_PLUGLOCK" 2>/dev/null   # stale (holder gone / not a payload.sh): steal it and retry
+  done
+  echo $$ > "$NDG_PLUGLOCK/pid"
+  # The RAM stage runs under the SAME pid (exec), so the lock stays valid across the handoff. Release it when this
+  # first-stage process actually exits (it does NOT exit on the exec into RAM); a reboot clears /tmp regardless.
+  trap '[ "$(cat "$NDG_PLUGLOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$NDG_PLUGLOCK"' EXIT
+fi
 if [ "${NDG_RT:-0}" = 1 ]; then   # second stage (from RAM): same session, same folder, nothing re-created
   TS=$NDG_TS; SUBRUN=0; W=/tmp/.ndg; OUT="$HERE/logs/$TS"; L="$OUT/session.log"; SYNCPID=${NDG_SYNCPID:-}
 else
@@ -56,7 +76,7 @@ fi
 stamp(){ echo "@ $(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >>"$L"; }
 if [ "${NDG_RT:-0}" = 1 ]; then stamp "payload continues from RAM ($CODE)"
 else
-stamp "payload start (SINON exec)"
+stamp "payload start (launcher: ${NDG_LAUNCHER:-sinon?})"   # SCOURGE/usb2root set NDG_LAUNCHER; SINON does not (full detection later, line ~332)
 ( while :; do sleep 5; sync 2>/dev/null; done ) & SYNCPID=$!   # flush USB every 5s so a pulled stick loses <=5s of output
 # a new plug: the stick is back (logging on again); where modules find the stick and how to tell it is still there
 rm -f /tmp/.ndg_nousb; echo "$HERE" > /tmp/.ndg_stick_dir; echo "$STICK_MNT" > /tmp/.ndg_stick_mnt
