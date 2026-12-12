@@ -2,7 +2,7 @@
 
 Archive: `<private recordings>` (CAN logs gzipped; the 945 MB Wi-Fi pcap was reduced to its non-AA
 packets — the AA video stream was in it, see "Fixes"). Main session `NET_boot1_up5s` (clock not set at boot; new naming):
-hh:mm:ss – hh:mm:ss (50 min), parked + one 6.5 km drive hh:mm – hh:mm (odo 39527.3 → 39533.8, max 60.5 km/h).
+hh:mm:ss – hh:mm:ss (50 min), parked + one 6.5 km drive hh:mm – hh:mm (exact odometer readings omitted, max 60.5 km/h).
 
 ## ADAS (can1, opendbc hyundai_2015_ccan layouts — fit the bytes; tool: `tooling/analysis/adas_timeline.py`)
 | Time | Event | Signals |

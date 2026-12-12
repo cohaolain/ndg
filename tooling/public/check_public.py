@@ -3,10 +3,12 @@
 
   python3 -I tooling/public/check_public.py            every tracked + not-ignored file
   python3 -I tooling/public/check_public.py --staged   only the staged files (the pre-commit hook)
-  NO_OCR=1 ...                                         skip reading text in images (fast)
+  OCR=1 ...                                            also read text in images (slow; off by default)
 
+The text checks always run. Reading text inside images (tesseract) is slow, so it is OPT-IN: pass OCR=1 to enable it.
 Fails (exit 1) on: an ELF / archive / compiled file, an unexpected binary type, any file > 5 MB, any value from
-tooling/private/ndg-private.conf, any FORBIDDEN string, and (with tesseract installed) any of them readable in an image.
+tooling/private/ndg-private.conf, any VIN-shaped value, any FORBIDDEN string, and (with OCR=1 and tesseract
+installed) any of them readable in an image.
 It never changes a file, never touches the network.
 """
 import os, re, shutil, subprocess, sys
@@ -28,7 +30,19 @@ SAFE_PUBLIC_LINKS = {
 }
 # hardware addresses (phones, the car's Wi-Fi/Bluetooth) identify a device: only obvious placeholders may appear
 MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
-MAC_OK = {"02:00:00:00:00:01", "AA:BB:CC:DD:EE:FF", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"}
+MAC_OK = {
+    "02:00:00:00:00:01", "02:00:00:00:00:7F", "02:00:00:00:00:80",
+    "AA:BB:CC:DD:EE:FF", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF",
+    "BE:EF:BE:EF:00:01",
+}
+# ISO 3779 VIN alphabet excludes I, O and Q. Requiring five digits filters most accidental
+# matches in identifiers while catching real VINs in text or OCR-readable screenshots.
+VIN = re.compile(r"(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])", re.I)
+
+
+def vin_matches(text):
+    return [m for m in VIN.finditer(text)
+            if sum(c.isdigit() for c in m.group(0)) >= 5 and any(c.isalpha() for c in m.group(0))]
 
 
 def private_values():
@@ -82,6 +96,8 @@ def main():
         if rel in ALLOW:
             continue
         t = b.decode("utf-8", "replace")
+        if rel not in ALLOW and vin_matches(t):
+            bad.append("VIN-shaped value in " + rel)
         for link in SAFE_PUBLIC_LINKS.get(rel, ()):
             t = t.replace(link, "")
         for m in MAC.finditer(t):
@@ -91,10 +107,12 @@ def main():
             if s in t:
                 ln = t[:t.index(s)].count("\n") + 1
                 bad.append("%r in %s:%d" % (s if s not in priv else s[:3] + "…", rel, ln))
-    if imgs and shutil.which("tesseract") and os.environ.get("NO_OCR") != "1":
+    if imgs and shutil.which("tesseract") and os.environ.get("OCR") == "1" and os.environ.get("NO_OCR") != "1":
         words = [w for w in FORBIDDEN if len(w) >= 4 and w.isprintable()] + [v for v in priv if len(v) >= 4]
         for rel in imgs:
             r = subprocess.run(["tesseract", os.path.join(ROOT, rel), "-", "--psm", "11"], capture_output=True, text=True)
+            if vin_matches(r.stdout):
+                bad.append("OCR: VIN-shaped value in " + rel)
             for w in words:
                 if re.search(r"\b%s\b" % re.escape(w.lower()), r.stdout.lower()):
                     bad.append("OCR: %r readable in %s" % (w if w not in priv else w[:3] + "…", rel))

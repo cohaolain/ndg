@@ -92,7 +92,7 @@ Rates are frames per 129.2 s. "ev" means on-change, delivered by MICOM. Bytes ar
 | 0x1DA | 8 | ev 7 | `01 00 B1 10 00 00 07 FF` | V2D SHIFT_IND_* FB + `CF_Clu_AvgFCU`, `AvgFCL_Digit`, `TermAvgFCI`… | mcan `CLU_HU_PE_02`: **AvgFCL = 177 → 17.7** | — | Cluster average consumption **17.7 kWh/100 km**. **Same value in can1 0x50C CLU13 AvgFCI** | High |
 | 0x1DF | 8 | ev 8 | `33 FF 00 00 00 00 08 01` | **V2D `signalAmbientTempC = B0−40`** | mcan `CLU_HU_PE_01` (CLU_Type…) — **wrong for this car** | — | Outside temperature **11 °C** (confirmed against the UI) | High |
 | 0x2E7 | 8 | ev 2 | `00 00 00 01 00 00 01 1B` | Subscribed (telematics) | — | — | Unknown | Low |
-| 0x515 | 8 | ev 2 | ASCII `"8MK\x05"` | Subscribed (telematics) | CLU14 (C-CAN; mismatch, payload is text) | — | **ASCII identifier, part 1.** `KM8` (Hyundai WMI) is stored reversed. Treat as VIN/serial-sensitive; full text not reproduced here | Med |
+| 0x515 | 8 | ev 2 | ASCII payload omitted | Subscribed (telematics) | CLU14 (C-CAN; mismatch, payload is text) | — | **ASCII identifier, part 1.** VIN/serial-sensitive; payload bytes and decoded text are omitted | Med |
 | 0x516 | 8 | ev 2 | 8 ASCII chars | same | — | — | Identifier, part 2 | Med |
 | 0x517 | 8 | ev 2 | 7 ASCII chars + 00 | same | — | — | Identifier, part 3 | Med |
 | 0x531 | 8 | ev 3 | `00… 0B 00` | V2D `DATC_AmbientTemp_C = B0`, `_F = B2` | mcan `DATC_P_02` (same layout) | — | DATC ambient field B0 = 0 (unused); **B6 = 0x0B = 11** looks like the real ambient on this car | Med |
@@ -105,7 +105,7 @@ Rates are frames per 129.2 s. "ev" means on-change, delivered by MICOM. Bytes ar
 | 0x56B | 8 | 0.9/s ev | B6 00–30 | V2D `CR_Datc_PTCPwrCon_W = B6+(B5&3)<<8` (×10 W); VTMS `GW_EV_P_06` econ schedule, ChgCtrMode, LowSocAlert | — | — | PTC heater **0–480 W** (tracks can1 0x5F6 B7, r = 0.994) | High |
 | 0x56C | 8 | ev 1 | `05 7F 11 7F 1C 01 00 00` | V2D DepartSet1 PreCond/Temp/TempUnit, LowSoc*, RestModeWarn; VTMS `GW_EV_P_07` DepartSet1/2 | — | F10 departure | GW_EV_P_07: departure-schedule settings | High |
 | 0x56D | 8 | ev 6 | `03 7A 03 52 01 9A BF 68` | V2D ICCB_Dom/Euro/Real remaining (B0B1/B2B3/B4B5); VTMS `GW_EV_P_08` + **`CR_Bms_EvEnergyCapa`** | — | F10 energy capacity | Remaining: Dom **890**, Euro/ICCB **850**, Real **410** min. **B6B7 = 0xBF68 = 48 999 → 49.0 kWh battery capacity (new)** | High |
-| 0x56E | 8 | ev 3 | `00 06 07 D9 00…` | V2D SPEED_UNIT, CANSpeedValue, **CF_Clu_Odometer** | mcan `GW_CLU_P`: C_Odometer 395225 | — | Speed 0; **odometer 39 522.5 km** (owner-confirmed; **X: equals can1 0x5B0 CLU12**) | High |
+| 0x56E | 8 | ev 3 | `00 ?? ?? ?? 00…` | V2D SPEED_UNIT, CANSpeedValue, **CF_Clu_Odometer** | mcan `GW_CLU_P`: C_Odometer (value omitted) | — | Speed 0; odometer agrees with can1 0x5B0 CLU12 (exact value and bytes omitted) | High |
 | 0x56F | 8 | ev 32 | B5 02→21 rising | V2D `Mcu_Mot_Power_Wh = B0B1`, `Mcu_Gen_Power_Wh = B2B3`, **`Datc_ClimatePowSum_Wh = B4B5`**, `LDC_LoadPwrSum = B6×10` | — | — | **Climate energy counter**: 9→33 Wh in 85 s = **1.0 kW**, matching A/C power. Motor/regen Wh = 0 | High |
 | 0x57D | 8 | ev 10 | `FF 3F FF 3F 00 00 02 24` | V2D SchedChg St/End Day/Hr/Min, GpsSchedUpdateRq, WinterMode, **`CR_Mcu_MotPwrAvn_Kw`**; VTMS adds `EV_Batt_Cell_Type` | — | F10 0x57D | No schedule (FF/3F); **motor kW = 0** parked; cell-type code B6/B7 | High |
 | 0x57E | 8 | ev 8 | `00 00 00 3E 00 00 00 00` | V2D `BMS_HeatPwrMonCon_W` (B6), `HeatPwrSum_Wh`, `Cms_V2LEstDischgRmnTime`, `Vcu_DteV2LVal` | — | — | Battery heater 0 W; B3 = 0x3E (V2L DTE?) | Med |
@@ -163,7 +163,7 @@ Rates are frames per 129.2 s. "ev" means on-change, delivered by MICOM. Bytes ar
 | 0x598 | 8 | ev 3 | B4 5D–9B | — | — | — | BMS. **X: B4 == can0 0x55D B1** | Med |
 | 0x599 | 8 | 1 frame | `08 00 2F 8C 0A 1C 0E 0B` | — | — | — | BMS/EV (B2 0x2F = display-SoC raw?). **: d0 bit2 = battery heating active (1 exactly while the heater ran)** | **High** |
 | 0x5A3 | 8 | 1 frame | `43 6D 92 00 78 51 9D 5B` | — | — | — | Unknown | Low |
-| 0x5B0 | 8 | 1 frame | `D9 07 06 00…` | **VTMS `Ican_CLU12_0x5B0` CF_Clu_Odometer** | **CLU12**: **39 522.5 km** | F10 odometer | **CLU12 odometer, exact match** | High |
+| 0x5B0 | 8 | 1 frame | `?? ?? ?? 00…` | **VTMS `Ican_CLU12_0x5B0` CF_Clu_Odometer** | **CLU12**: value omitted | F10 odometer | **CLU12 odometer agrees with 0x56E; exact value and bytes omitted** | High |
 | 0x5CC | 8 | ev 4 | B7 02–04 | **VTMS `DATC_HU_PE_02_0x5CC` DispUnit, FrDefLed, MainBlwDisp** | — | — | DATC: blower 2–4. **X: == can0 0x132 B7** | High |
 | 0x5D6 | 8 | 8.6/s | B0/B1 B2–B3, B2B3 = 0x595 B4B5 | — | mcan CLU_HU_P_01 (poor fit) | — | BMS companion of 0x595 (same values) | Low |
 | 0x5D8 | 8 | 1.7/s | B4 DC–E1, B6 B7–C5 | **VTMS `CAN BMS22_EV_0x5D8` CR_BMS_DisplaySOC, scChgRemainedTime_Min, CF_Bms_Flt, StdCha, ChgSts** | — | F10 0x5D8 | **BMS22_EV**: **B1 0x2F → 23.5 %**, AC time **220–225 min** | High |
@@ -284,7 +284,7 @@ rcvlist shows 6 catch-all (`rx_all`) sockets on each of can0 and can1, plus ~10 
 3. **Energy counters:** 0x56F B4B5 = climate Wh, which rose at 1.0 kW and agrees with A/C power. B0B1 is motor Wh and B2B3 regen Wh (0 parked); B6 ×10 is LDC load. These give cumulative per-category energy for free.
 4. **Battery capacity: 0x56D B6B7 = 48 999 Wh (49.0 kWh).** Also AC remaining times for ICCB Dom 890 / Euro 850 / Real 410 min, plus a 120 V time on 0x55D B4B5 (1770–1780 min, mirrored on 0x493).
 5. **Cross-bus confirmations:**
-   - odometer **39 522.5 km** on both 0x56E and 0x5B0
+   - odometer agrees on 0x56E and 0x5B0 (exact value and payload bytes omitted)
    - range 72–73 km on 0x56A, 0x158 and 0x50C
    - avg consumption **17.7** on 0x1DA and 0x50C
    - TSR **50** on 0x157 and 0x53E
@@ -292,7 +292,7 @@ rcvlist shows 6 catch-all (`rx_all`) sockets on each of can0 and can1, plus ~10 
    - AC time on 0x55E, 0x597 and 0x5D8
    - display SoC 0x2F on 0x55D and 0x5D8
 6. **12 V battery SoC = 85 %** (0x19F B1, vendor `Batt_SoC`). Likely **BMS raw SoC 26–26.5 %** (0x594 B5×0.5) vs display 23.5 %. Candidate cell-voltage bytes 0x595/0x5D6 (0xB2/0xB3 ×0.02 = 3.56/3.58 V).
-7. **can0 0x515–0x517 broadcast an ASCII identifier** (VIN/serial-like, reversed `KM8` WMI). Treat as sensitive in shared logs.
+7. **can0 0x515–0x517 broadcast a VIN/serial-like ASCII identifier.** Treat these payloads as sensitive in shared logs; bytes and decoded text are omitted here.
 8. **Kernel:** socketcan TX is a stub, so writes are harmless but useless. There is a local **RX-injection debug node** that could drive the HMI with synthetic frames for testing. `can2` exists and is silent.
 9. **0x1DF B0 is ambient temperature on this car**, not `CLU_Type` as opendbc's mcan DBC claims. This is a concrete example of opendbc mapping being wrong for the Inster.
 

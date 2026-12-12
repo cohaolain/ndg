@@ -88,7 +88,7 @@ Other properties: 49 Eclectric=+0x230, 50 ClimateAcn=+0x234, 51 ClimatePTCP=+0x2
 |---|---|---|---|---|---|---|
 | CANSpeedValue (CF_Clu_DisplaySpeed) | 2D/3DL | 0x56E | `(B5&1)*256 + B6` | 1, unit per SPEED_UNIT | – | X, C (0 parked) |
 | CF_Clu_SPEED_UNIT | 2D/3DL | 0x56E | `(u>>45)&3` | 0 = km/h (I) | – | X, C (0) |
-| CF_Clu_Odometer | 2D/3DL | 0x56E (3DL also 0x593) | `B1*65536 + B2*256 + B3` | ×0.1 (km I) | 0xFFFFFF | X; on-car reads **39522.5** — please sanity-check vs the cluster |
+| CF_Clu_Odometer | 2D/3DL | 0x56E (3DL also 0x593) | `B1*65536 + B2*256 + B3` | ×0.1 (km I) | 0xFFFFFF | X; on-car reading agreed with the cluster (exact value omitted) |
 | CLU_DisSpdVal | 3DL | 0x591 | `B6*4 + (B7>>6)`; unit `B3&3` | ×0.5 km/h | 0x3FF | X |
 | CLU_DisSpdVal | 3DH | 0x1AB | `B6 + ((u>>54)&0xc)` (vendor-exact; looks like a vendor bug for >127 km/h); unit `(u>>30)&3` | ×0.5 | – | X (0x1AB means VCU flags in 2D!) |
 | CLU_OdoVal | 3DH | 0x227 / 0x8822502 | `B3*65536 + B2*256 + B1` | ×0.1 | 0xFFFFFF | X |
@@ -247,7 +247,7 @@ signal_CR_Vcu_DteV2LVal                  sig#482 stub=FUN_00cc9190 fn_00a2fe60.c
   `--replay <capture> <state.json>` decodes a `can_capture.txt` offline (same code path; used for the host tests).
 - Still to confirm on a **driving** capture: KW sign (regen negative?) and −512 invalid; SPD scale/unit while moving;
   0x1AD gear codes (P/R/N/D) — not transmitted while parked; CF_Bms_ChgSts meaning (1 while unplugged); odometer
-  0x56E value 39522.5 vs the cluster; 2D heater ×10 vs ×100 (`vcmsReady`); 0x531 ambient (B0=0 on-car, B6=0x0B=11 —
+  0x56E value vs the cluster (exact value omitted); 2D heater ×10 vs ×100 (`vcmsReady`); 0x531 ambient (B0=0 on-car, B6=0x0B=11 —
   the real DATC ambient may sit in B6 on this car). A **charging** capture: ChgSts/FstCha, remaining times, BATW/HEATW.
 
 > **Update:** the separate 90 s `can_capture.txt` is replaced by always-on `NET_<ts>/can_all.log` (all buses, rotating 50 MB); first 90 s = `awk '$1<90000' can_all.log`.

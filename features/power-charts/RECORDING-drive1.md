@@ -65,7 +65,7 @@ max 66.0 vs 65.5 km/h. → can1 0x4F1 is the displayed speed at 10 Hz. Default `
 
 | | S1 drive (1560–1827 s) | S2 |
 |---|---|---|
-| distance (odo 0x56E) | 39522.5 → 39525.4 km | 39526.0 → 39527.3 km |
+| trip distance (from odo 0x56E) | 2.9 km | 1.3 km |
 | max speed | 66 km/h | 43 km/h |
 | kW range (0x57D) | **+33 / −43** | +24 / −17 |
 | SoC display (0x55D) / BMS (can1 0x594) | 69.5 → 68.0 / 69.0 → 67.5 | 68.0 → 67.5 / 67.5 → 67.0 |
