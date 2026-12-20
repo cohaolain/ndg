@@ -109,6 +109,7 @@
 #undef sig_t
 #include <fcntl.h>
 #include <libgen.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -832,6 +833,23 @@ static long rec_min_mb = 64;   /* auto-pause recording when the stick has less t
 static int  rec_lowpause = 0;  /* 1 = recording auto-paused because the stick is low on space (distinct from the hub pause) */
 static int  rec_raw = 0;       /* NDG_LOG_RAW=1: identifier frames are recorded as they are (the owner's own debugging) */
 static long rec_sync_t;        /* last fsync of the recording (Oldcustard cdae7fe) */
+/* The fsync runs in a detached thread, never in the receive loop: on a busy USB stick one fsync blocked for seconds,
+   /tmp/.ndg_can.json stopped changing, and the hub pages (which call the data stale after 3 s without a change) kept
+   blanking their values. The thread reopens the file read-only by path (fsync of any fd flushes the inode; no dup:
+   the receive-only audit forbids it) and then the directory; one at a time, a busy one makes the next request a no-op. */
+static volatile int rec_syncing;
+static void *rec_sync_thr(void *a){
+  char *p = a; int fd = open(p, O_RDONLY); if (fd >= 0){ fsync(fd); close(fd); }
+  char dc[420]; snprintf(dc, sizeof dc, "%s", p); int dfd = open(dirname(dc), O_RDONLY); if (dfd >= 0){ fsync(dfd); close(dfd); }
+  free(p); __sync_lock_release(&rec_syncing); return 0; }
+static void rec_sync_bg(const char *path){
+  if (__sync_lock_test_and_set(&rec_syncing, 1)) return;
+  char *p = strdup(path); pthread_t th; pthread_attr_t at;
+  if (!p){ __sync_lock_release(&rec_syncing); return; }
+  pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+  if (pthread_create(&th, &at, rec_sync_thr, p)){ free(p); __sync_lock_release(&rec_syncing); }
+  pthread_attr_destroy(&at); }
+static char rec_curpath[420];   /* the part being written (for rec_sync_bg) */
 static int rec_path_ok(const char *p){
   return (!strncmp(p,"/media/",7) || !strncmp(p,"/mnt/",5) || !strncmp(p,"/run/media/",11)) && !strstr(p,"..") && strlen(p) < 380; }
 
@@ -885,8 +903,7 @@ static void rec_open_part(const char *why){
   if (!rec_raw) fputs("# privacy: data bytes of 0x515-0x517 (vehicle identifier text) and of every frame carrying VIN-shaped text (17 chars, also split over frames of one ID or byte-reversed per frame) written as 00; LOG_RAW=1 keeps them\n",rec);
   /* Oldcustard cdae7fe: commit the new file's directory entry now - on 2026-12-14 a whole drive's recording (12008
      frames logged) was missing from the stick afterwards, its FAT directory entry never written before power-off */
-  fflush(rec); fsync(fileno(rec)); rec_sync_t = now_ms();
-  { char dc[420]; snprintf(dc,sizeof dc,"%s",p); int dfd=open(dirname(dc),O_RDONLY); if (dfd>=0){ fsync(dfd); close(dfd); } } }
+  fflush(rec); snprintf(rec_curpath,sizeof rec_curpath,"%s",p); rec_sync_bg(rec_curpath); rec_sync_t = now_ms(); }
 
 /* ---- privacy: VIN-shaped text (LOG_RAW=0). Per (bus, ID): three 17-character windows over the data bytes, in order,
    after an ISO-TP header (first frame 2 bytes, consecutive frame 1) and byte-reversed per frame, each continuing over
@@ -984,7 +1001,7 @@ static void rec_tick(void){
     while (rq_tail != rq_head && (t-rec_t0) - rq[rq_tail % RQN].t >= rec_hold_ms) rq_write_one();
     if (rec){ fflush(rec);
       if (ferror(rec)){ snprintf(recerr,sizeof recerr,"write error (stick removed?)"); rec_fclose(); nq_n=0; rq_tail=rq_head; }
-      else if (t - rec_sync_t >= 10000){ rec_sync_t = t; fsync(fileno(rec)); } } }   /* Oldcustard cdae7fe: <= 10 s lost at power-off */
+      else if (t - rec_sync_t >= 10000){ rec_sync_t = t; rec_sync_bg(rec_curpath); } } }   /* Oldcustard cdae7fe: <= 10 s lost at power-off */
   rec_free(); rec_rate();
   /* low-space auto-pause: stop writing before the stick fills so the session log/outputs always have room.
      Resumes on its own once there is headroom again (e.g. after rotation files are pulled). Independent of the hub pause. */

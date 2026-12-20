@@ -32,8 +32,9 @@ echo "$U" | grep -qwE 'socket|connect|sendto|sendmsg|ioctl|bind|popen|system|exe
   || echo "  PASS: no socket/connect/send/ioctl/exec/fork/popen (sends nothing itself)"
 # the only Qt symbols it may resolve: the call it wraps and QDBusMessage's default constructor (the empty reply)
 Q=$(grep -oE '"_Z[A-Za-z0-9_]+"' "$HERE/navi_mute_shim.c" | sort -u | tr '\n' ' '); echo "  resolved at runtime: $Q"
-[ "$(echo "$Q" | wc -w)" = 4 ] && echo "$Q" | grep -q '"_ZN12QDBusMessageC1Ev"' && echo "$Q" | grep -q '"_ZN22QDBusAbstractInterface4callEN5QDBus8CallMode' \
-  && echo "  PASS: runtime symbols = QDBusAbstractInterface::call (wrapped), QDBusMessage() (empty reply), 2 AppNavi landmarks" || { echo "  FAIL: runtime symbol set"; exit 1; }
+[ "$(echo "$Q" | wc -w)" = 5 ] && echo "$Q" | grep -q '"_ZN12QDBusMessageC1Ev"' && echo "$Q" | grep -q '"_ZN22QDBusAbstractInterface4callEN5QDBus8CallMode' \
+  && echo "$Q" | grep -q '"_ZN22QDBusAbstractInterface4callERK7QStringRK8QVariantS5_S5_S5_S5_S5_S5_S5_"' \
+  && echo "  PASS: runtime symbols = QDBusAbstractInterface::call (CallMode / plain overload, wrapped), QDBusMessage() (empty reply), 2 AppNavi landmarks" || { echo "  FAIL: runtime symbol set"; exit 1; }
 grep -q 'static const uint16_t MUTE3\[\]  = { 0x4CC, 0x640, 0x4E8, 0x63E, 0x642, 0x0C7, 0x680, 0x681, 0x6E7 };' "$HERE/navi_mute_shim.c" \
   && echo "  PASS: muted IDs 3D-High = 0x4CC 0x640 0x4E8 0x63E 0x642 0x0C7(no route only) TP 0x680 0x681 0x6E7" || { echo "  FAIL: 3D-High mute ID list"; exit 1; }
 grep -q 'static const uint16_t MUTE2\[\]  = { 0x115, 0x123, 0x1E7, 0x507, 0x3CA, 0x227, 0x49B, 0x4E1, 0x4CF };' "$HERE/navi_mute_shim.c" \

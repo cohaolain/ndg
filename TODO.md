@@ -100,10 +100,10 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 - AppProjection's build-id (`readelf -n`), so the table can be keyed by it.
 - vbtd-51 240710 offsets for ndg_vbtd_bridge.c (eventHandlerMap, gBrcmSppCb, BrcmSpp_send, UIPC_Ioctl_Client, ...);
   until then wireless start refuses (its hash is not in wireless.sh EXP_VBT).
-- navi_mute: the full 20-byte AppNavi build-id (a0b7a1dc..), the st_value (function address) of SetCANMicomRecv and
-  SetCANTPSENDMsg (he sent the .dynstr string offsets), and which call sites sit inside those two. On 240710 his only two
-  candidates call the PLAIN QDBusAbstractInterface::call overload (GOT 0x6352240, PLT 0x10c3800, sites 0x2431022 /
-  0x2ad20f8), not the CallMode one the shim hooks: needs a second hook with the plain signature if confirmed.
+- navi_mute on 240710: the plain-overload hook and a landmark-keyed entry (sites 0x2431022 / 0x2ad20f8, PLT / GOT and
+  the senders derived at run time) are in; host test test/navi_mute_landmark_test.sh. From his first log: the
+  "landmark-keyed" line (derived PLT / GOT should be 0x10c3800 / 0x6352240 if his file offsets equal the addresses) and
+  the AppNavi build-id (`readelf -n`, a0b7a1dc..), so the entry can be keyed by it like 260319 / 260127.
 
 ## Preconditioning on E-GMP
 

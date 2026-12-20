@@ -22,6 +22,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### New
 
+- **Cluster turn-by-turn without AppNavi's flicker on firmware 240710** (navi_mute, #3): its AppNavi sends through the
+  plain QDBusAbstractInterface::call overload; the shim now hooks that one too. That AppNavi is recognised by its
+  landmarks alone (its two call sites, their PLT stub and GOT slot, the senders found by name), since its build-id is
+  not known yet. Every address is range-checked first, so a mismatch leaves it inert. Host-tested, not yet on a car.
 - **3D-High wheel speeds:** can0 0x0A2 (four wheels, ×0.03125 km/h, about 20 Hz while moving) feeds the Speed page's
   wheel speeds and the fast speed N Sound uses; the cluster's 0x1AB updates only every 100-600 ms. Found and checked on an
   Ioniq 5 drive by cheesedasher.
@@ -64,6 +68,13 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   is re-armed; each log watcher replaces the previous one.
 - **N Sound switched on while driving** starts in the gear that speed would be in (it started in 1st at 80 km/h: 32
   rev-limiter hits and six upshifts in its first second).
+- **CAN recording only with Developer tools:** the hub hides the recorder switch when Developer tools are off, but a
+  CAN_RECORD=1 left over from a test kept recording on every plug, unseen, and the constant stick writes slowed wireless
+  Android Auto's start to minutes. Plug-time recording now needs DEBUG_TOOLS=1 too (as the CAN Explorer's own Start
+  already did), and switching Developer tools off pauses a running CAN recording and stops screen recordings.
+- **Battery / Power page values blinking:** while recording, ndg_canrx flushed the recording to the stick (fsync) every
+  10 s in its receive loop; on a busy stick that could take seconds, the live data file stopped changing, and the hub
+  pages, which treat 3 s without a change as stale, blanked their values. The flush now runs in a background thread.
 - CAN recorder Start no longer prints "No such file or directory" for processes that end while it looks for ndg_canrx.
 - **Home Wi-Fi without a fixed address:** DHCP never worked on cars whose busybox lacks `udhcpc` (the Inster's too; a
   fixed `WIFI0_IP` hid it). NDG now uses its own busybox for it (#7, cheesedasher). The second link (WIFI_DUAL) had the

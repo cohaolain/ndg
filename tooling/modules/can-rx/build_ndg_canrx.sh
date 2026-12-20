@@ -11,7 +11,7 @@ if [ "${NO_REGEN:-0}" != 1 ]; then
   python3 -I "$HERE/gen_candb.py" > "$HERE/candb_gen.h.new" && mv "$HERE/candb_gen.h.new" "$HERE/candb_gen.h"
 fi
 head -2 "$HERE/candb_gen.h" | tail -1
-gcc -O2 -Wall -Wno-misleading-indentation -static -o "$OUT" "$HERE/ndg_canrx.c"
+gcc -O2 -Wall -Wno-misleading-indentation -static -pthread -o "$OUT" "$HERE/ndg_canrx.c"
 echo "built $OUT ($(stat -c %s "$OUT") bytes)"
 
 echo "== AUDIT (receive-only) =="
