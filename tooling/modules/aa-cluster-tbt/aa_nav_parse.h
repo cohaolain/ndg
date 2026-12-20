@@ -159,16 +159,22 @@ static int nav_old_to_rich(int ev, int side){
     case 19: return L?41 : R?42 : 39;                  /* DESTINATION */
     default: return -1; } }
 static int nav_rich_side(int t){
-  static const signed char S[43]={0,0,0,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,0,0,0,1,1,2,2,0,0,0,0,0,1,2};  /* roundabouts: traffic side (CW = left-hand) */
-  return (t>=0 && t<43) ? S[t] : 0; }
+  /* 43..50 (newer phones, androidx Maneuver): roundabout enter / exit CW, CCW, then ferry boat / train left, right */
+  static const signed char S[51]={0,0,0,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,0,0,0,1,1,2,2,0,0,0,0,0,1,2,
+                                  1,1,2,2,1,2,1,2};  /* roundabouts: traffic side (CW = left-hand) */
+  return (t>=0 && t<51) ? S[t] : 0; }
 static const char *nav_type_name(int t){
   static const char *N[43]={"unknown","depart","name change","keep left","keep right","slight left","slight right","left","right",
     "sharp left","sharp right","U-turn left","U-turn right","on-ramp slight left","on-ramp slight right","on-ramp left","on-ramp right",
     "on-ramp sharp left","on-ramp sharp right","on-ramp U-turn left","on-ramp U-turn right","off-ramp slight left","off-ramp slight right",
     "off-ramp left","off-ramp right","fork left","fork right","merge left","merge right","merge","roundabout enter","roundabout exit",
     "roundabout cw","roundabout cw angle","roundabout ccw","roundabout ccw angle","straight","ferry boat","ferry train","destination",
-    "destination straight","destination left","destination right"};
-  return (t>=0 && t<43) ? N[t] : "none"; }
+    "destination straight","destination left","destination right",
+    /* 43..50: androidx Maneuver TYPE_ROUNDABOUT_ENTER_CW .. TYPE_FERRY_TRAIN_RIGHT. On-car 2026-12-20: a CW roundabout (33)
+       was followed by 44 (exit), which the old 43-entry table showed as "none" and the cluster as "no turn" */
+    "roundabout enter cw","roundabout exit cw","roundabout enter ccw","roundabout exit ccw",
+    "ferry boat left","ferry boat right","ferry train left","ferry train right"};
+  return (t>=0 && t<51) ? N[t] : (t>=0 ? "new type" : "none"); }
 
 /* ------------------------------------------------------------------ messages */
 /* discovery: remember a field the public proto does not have, as "<path>.<field>", once per connection */

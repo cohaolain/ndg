@@ -1172,6 +1172,9 @@ static int aa_to_man(int t){
     case 8: case 16: return 7;                      /* right, on-ramp right */
     case 10: case 18: return 8;                     /* sharp right, on-ramp sharp right */
     case 4: case 26: case 22: case 24: return 9;    /* keep right, fork right, off-ramp slight/normal right */
+    /* roundabout EXIT (newer phones, 44 CW / 46 CCW) comes with no exit angle, so no roundabout icon: show the way out of
+       the circle (CW = left-hand traffic leaves to the left). On-car 2026-12-20 it showed "no turn"; check the arrow on the car */
+    case 44: return 1; case 46: return 6;
     default: return -1; } }
 /* ---- nav-follow display model (fixes after the drive, see features/aa-cluster-tbt/README.md "Drive 1")
    Factory reference (AppNavi 260127, FrameCluster / NaviDrivingAssistManager::sendClusterTurnData_Linux): the cluster
@@ -1205,6 +1208,7 @@ static int aa_arrow(const aanav_t *n, int rb_on, int appnavi, arrow_t *a){
     a->ok=1; a->tn=a->tf=0x71; a->dir=0; snprintf(a->name,sizeof a->name,"destination (arrival)"); return 1; }
   int cw=-1;
   if (n->mv==32||n->mv==33) cw=1; else if (n->mv==34||n->mv==35) cw=0;           /* CW = left-hand traffic (IE/UK) */
+  else if (n->mv==43) cw=1; else if (n->mv==45) cw=0;                            /* roundabout enter CW / CCW (newer phones) */
   else if ((n->mv==30||n->mv==31) && n->side) cw = n->side==1;
   if (cw<0 || !rb_on || n->angle<=0 || n->angle>360) return 0;
   /* turn_angle = exit angle measured in the direction of travel (on-car: 1st exit 90, 2nd 180, city). Right-positive turn: */
