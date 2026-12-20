@@ -15,6 +15,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (**ultragain**)
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
+- **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
+- **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
 
 ### Details
 
@@ -30,6 +32,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   comes from cheesedasher's byte report. The CAAPCtrl vtable is found at run time from its C++ typeinfo (on 260128 it
   agrees with the old fixed address). First-use notice skip, auto-open, aastate and navigation priority can now run
   there. Wireless start still refuses on 240710 (the vbtd bridge has 260128 addresses only).
+- **Load sampler** (`sysmon.log` in each plug folder, SYSMON=1, on by default): every 10 s the CPU split, the busiest
+  processes, USB-stick writes and dirty pages; on a stall (the sampler woke 400 ms late, two or more tasks blocked, or
+  heavy I/O wait) a HOT line naming every blocked task and what it waits on. Read-only, kept in RAM and appended to the
+  stick every 30 s. Added after a drive where N Sound fell 70 s behind and the hub scrolled slowly while the CAN
+  logs paused for minutes, with nothing to show which process or write was responsible.
 
 #### Changed
 
@@ -46,6 +53,17 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Privacy:** the phone's serial number (the WifiVersionResponse string Android Auto sends over Bluetooth) and the
   projection hotspot's key (on the shared-AP command line and in the WifiInfoResponse dump) were written to the logs
   even with LOG_RAW=0. The serial is now hashed (sn#…) and the key is shown as <secret> in every mode.
+- **Cluster turn-by-turn, newer maneuver types:** Google Maps now sends androidx's roundabout enter / exit (43-46) and
+  ferry left / right (47-50) types, past the 43 the receiver knew. A roundabout exit (44) became "no turn" on the cluster
+  at the junction after a clockwise roundabout. Exits now show the slight-left / slight-right arrow (no exit angle comes with
+  them, so there is no roundabout icon), enters with an angle get the roundabout icon, and ferries stay without an arrow.
+- **Stick inserted after start-up, with wireless CarPlay on:** CarPlay restarts the projection app once for its audio shim
+  and then re-armed every Android Auto piece, though the start-up script had already launched them. The EV model and
+  the nav receiver were armed twice (two log copiers ran side by side all drive), and the second wireless AA start
+  stopped the first in mid bring-up (about 45 s lost). Now the plug-time launches wait for the CarPlay restart and nothing
+  is re-armed; each log watcher replaces the previous one.
+- **N Sound switched on while driving** starts in the gear that speed would be in (it started in 1st at 80 km/h: 32
+  rev-limiter hits and six upshifts in its first second).
 - CAN recorder Start no longer prints "No such file or directory" for processes that end while it looks for ndg_canrx.
 - **Home Wi-Fi without a fixed address:** DHCP never worked on cars whose busybox lacks `udhcpc` (the Inster's too; a
   fixed `WIFI0_IP` hid it). NDG now uses its own busybox for it (#7, cheesedasher). The second link (WIFI_DUAL) had the
