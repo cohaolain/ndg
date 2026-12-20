@@ -61,9 +61,59 @@
 #include <sys/mman.h>
 
 #define DIR_ "/run/ndg_aa"
-#define RVA_ONSTART   0x14B9C0UL
-#define RVA_CAAP_VT   0x432AD8UL
-#define LHU_VT_AAMAIN 0x29CB80UL
+
+/* ---------- AppProjection landmarks per firmware ----------
+ * The entry is chosen by its onStartAAPInterface prologue + Q_FUNC_INFO string; every other landmark is then checked
+ * against that entry before it is used (a mismatch refuses that feature, never guesses). Patterns are hex bytes,
+ * "??" = any byte. The notice cmp immediate (4th byte) is checked separately: 01 factory, 7f our RAM patch.
+ * caap_vt 0 = derive the CAAPCtrl vtable at run time from its typeinfo ("8CAAPCtrl"); lhu_vt 0 = take
+ * _ZTV16CAndroidAutoMain+0x10 from the symbol (logged so the value can be pinned here). */
+typedef struct {
+    const char *name;
+    uintptr_t onstart, onstart_str, caap_vt, lhu_vt;
+    uintptr_t g_ptr, g_ldr;                                /* state singleton pointer; `mov rbx,[rip+X]` that loads it */
+    uintptr_t n_lea, n_call, n_cmp, n_key;                 /* notice: lea rdi,key ; call read ; cmp r12d,1 ; the key */
+    const char *n_call_pat, *n_cmp_pat;
+    uintptr_t r_fn, r_body, r_proj, r_str;                 /* CAAPCtrlBase::onNaviRouteGuideApplication(int) */
+    const char *r_body_pat, *r_proj_pat;
+    uintptr_t f_fn, f_body, f_str;                         /* CAAPCtrlBase::onCBNaviFocusChange(bool) */
+    const char *f_body_pat;
+    uintptr_t snfc_got;                                    /* GOT slot of CAndroidAutoInterface::sendNaviFocusChange */
+} appfw_t;
+static const appfw_t APPFW[] = {
+    /* 260128 (Inster), read from our rootfs; also matches MurzzZ's Appendix A */
+    { "260128", 0x14B9C0, 0x1C2F80, 0x432AD8, 0x29CB80,
+      0x436A08, 0xA2A75,
+      0x7D8D0, 0x7D900, 0x7D910, 0x1ACD88,
+      "e8 4b 30 fe ff 41 89 c4", "41 83 fc ?? 0f 85 f6 fe ff ff 83 bb 6c 0f 00 00 0a",
+      0x75D90, 0x75E88, 0x75ED0, 0x1B0480,
+      "48 8b 7b 70 48 85 ff 74 16 83 fd 6f 74 3a be 01 00 00 00 e8 c0 14 fa ff c6 83 30 0f 00 00 00",
+      "be 02 00 00 00 e8 86 14 fa ff eb cb",
+      0x7C8D0, 0x7CA1D, 0x1AF780,
+      "41 3a 9e 30 0f 00 00 75 11 49 8b 7e 70 80 fb 01 19 f6 83 c6 02 e8 29 a9 f9 ff be 20 00 00 00 41 88 9e 30 0f 00 00",
+      0x435958 },
+    /* 240710 (Ioniq 5 AU, cheesedasher's byte report 2026-12-20; AppProjection sha256 2ee895c2..). Untested on a car.
+       From his report: onStart, strings, singleton + loader bytes, lea, cmp context, sendNaviFocusChange call bytes and
+       GOT. Ours: the route slot 0x75690 (his 0x750d0 is the function before it; 0x75690 = 260128 - 0x700 like both
+       call sites, with the 260128 prologue checked at run time), the read call 0x7D2E0 (5 bytes before his
+       `mov r12d,eax`; its target is not known: wildcard), the vtable (derived) and the head-unit vtable (symbol). */
+    { "240710", 0x148F30, 0x1BFC60, 0, 0,
+      0x433A08, 0xA2105,
+      0x7D2B0, 0x7D2E0, 0x7D2F0, 0x1A9F20,
+      "e8 ?? ?? ?? ?? 41 89 c4", "41 83 fc ?? 0f 85 f6 fe ff ff 8b 83 6c 0f 00 00 c7",
+      0x75690, 0x75788, 0x757D0, 0x1AD5C0,
+      "48 8b 7b 70 48 85 ff 74 16 83 fd 6f 74 3a be 01 00 00 00 e8 c0 1b fa ff c6 83 30 0f 00 00 00",
+      "be 02 00 00 00 e8 86 1b fa ff eb cb",
+      0x7C2B0, 0x7C3FD, 0x1AC8C0,
+      "41 3a 9e 30 0f 00 00 75 11 49 8b 7e 70 80 fb 01 19 f6 83 c6 02 e8 49 af f9 ff be 20 00 00 00 41 88 9e 30 0f 00 00",
+      0x432958 },
+};
+#define NAPPFW ((int)(sizeof APPFW / sizeof APPFW[0]))
+static const appfw_t *FW;                 /* the matched entry (NULL = unknown AppProjection: only 'status') */
+static uintptr_t CAAP_VT_RVA, LHU_VT_RVA; /* resolved (table or derived) */
+#define RVA_ONSTART   (FW->onstart)
+#define RVA_CAAP_VT   CAAP_VT_RVA
+#define LHU_VT_AAMAIN LHU_VT_RVA
 
 static FILE *LOG;
 static void lg(const char *fmt, ...) {
@@ -85,9 +135,20 @@ static void cxxstr_set(cxxstr *s, const char *v) {
 
 /* ---------- module bases ---------- */
 static uintptr_t BASE_APP, BASE_LHU;
+typedef struct { uintptr_t lo, hi; int w, x; } seg;
+static seg APPSEG[8]; static int NAPPSEG;   /* AppProjection's PT_LOAD segments (absolute) */
 static int phdr_cb(struct dl_phdr_info *i, size_t sz, void *d) {
     (void)sz; (void)d;
-    if (!i->dlpi_name || !i->dlpi_name[0]) { if (!BASE_APP) BASE_APP = i->dlpi_addr; }
+    if (!i->dlpi_name || !i->dlpi_name[0]) {
+        if (!BASE_APP) {
+            BASE_APP = i->dlpi_addr;
+            for (int k = 0; k < i->dlpi_phnum && NAPPSEG < 8; k++) {
+                const ElfW(Phdr) *ph = &i->dlpi_phdr[k]; if (ph->p_type != PT_LOAD) continue;
+                APPSEG[NAPPSEG].lo = i->dlpi_addr + ph->p_vaddr; APPSEG[NAPPSEG].hi = APPSEG[NAPPSEG].lo + ph->p_memsz;
+                APPSEG[NAPPSEG].w = !!(ph->p_flags & PF_W); APPSEG[NAPPSEG].x = !!(ph->p_flags & PF_X); NAPPSEG++;
+            }
+        }
+    }
     else if (strstr(i->dlpi_name, "liblinux-head-unit.so")) BASE_LHU = i->dlpi_addr;
     return 0;
 }
@@ -116,6 +177,75 @@ static int sread(uintptr_t a, void *out, size_t n) {
 static uintptr_t rq(uintptr_t a) { uintptr_t v = 0; if (sread(a, &v, 8)) return 0; return v; }
 static int readable(uintptr_t a, size_t n) {
     for (int i = 0; i < NREG; i++) if (a >= REG[i].lo && a + n <= REG[i].hi) return 1;
+    return 0;
+}
+
+/* ---------- landmark checks ---------- */
+/* bytes at AppProjection+rva against a pattern "41 83 fc ?? ..." (?? = any); 0 = match */
+static int pat(uintptr_t rva, const char *p) {
+    uint8_t b[64]; size_t n = 0; const char *q = p;
+    while (*q) { while (*q == ' ') q++; if (!*q) break; if (n >= sizeof b) return -1; n++; q += 2; }
+    if (!n || sread(BASE_APP + rva, b, n)) return -1;
+    for (size_t k = 0; k < n; k++) {
+        while (*p == ' ') p++;
+        if (p[0] != '?') { unsigned v; if (sscanf(p, "%2x", &v) != 1 || b[k] != v) return -1; }
+        p += 2;
+    }
+    return 0;
+}
+static int str_at(uintptr_t rva, const char *s) {   /* NUL-terminated string at AppProjection+rva; 0 = match */
+    char b[96]; size_t n = strlen(s) + 1; if (n > sizeof b) return -1;
+    return sread(BASE_APP + rva, b, n) || memcmp(b, s, n) ? -1 : 0;
+}
+/* target RVA of a rip-relative instruction at rva (disp32 at rva+dpos, instruction length len) */
+static uintptr_t rip_target(uintptr_t rva, int dpos, int len) {
+    int32_t d; if (sread(BASE_APP + rva + dpos, &d, 4)) return 0;
+    return rva + len + (intptr_t)d;
+}
+static int app_seg(uintptr_t a, int want_x) {
+    for (int i = 0; i < NAPPSEG; i++) if (a >= APPSEG[i].lo && a < APPSEG[i].hi && (!want_x || APPSEG[i].x)) return 1;
+    return 0;
+}
+/* the CAAPCtrl vtable address point from the C++ ABI data: typeinfo name "8CAAPCtrl" (read-only segment) <- typeinfo
+   {vptr, name} (writable segment, relocated) <- vtable {offset-to-top 0, &typeinfo, slot0...}. Each step must be
+   unique. On 260128 this gives 0x432AD8 (checked against the table). Returns the RVA, 0 = refused. */
+static uintptr_t derive_caap_vt(void) {
+    static const char nm[] = "8CAAPCtrl"; uintptr_t name = 0, ti = 0, vt = 0; int nn = 0, nt = 0, nv = 0;
+    for (int i = 0; i < NAPPSEG; i++) {
+        if (APPSEG[i].w) continue;
+        const char *lo = (const char *)APPSEG[i].lo, *hi = (const char *)APPSEG[i].hi, *p = lo;
+        while ((p = memmem(p, hi - p, nm, sizeof nm)) != NULL) { if (p > lo && p[-1] == 0) { name = (uintptr_t)p; nn++; } p++; }
+    }
+    if (nn != 1) { lg("vtable: typeinfo name 8CAAPCtrl found %d times -> refusing", nn); return 0; }
+    for (int i = 0; i < NAPPSEG; i++) {
+        if (!APPSEG[i].w) continue;
+        for (uintptr_t a = (APPSEG[i].lo + 7) & ~7UL; a + 16 <= APPSEG[i].hi; a += 8) if (rq(a + 8) == name && rq(a)) { ti = a; nt++; }
+    }
+    if (nt != 1) { lg("vtable: typeinfo for CAAPCtrl found %d times -> refusing", nt); return 0; }
+    for (int i = 0; i < NAPPSEG; i++) {
+        if (!APPSEG[i].w) continue;
+        for (uintptr_t a = (APPSEG[i].lo + 15) & ~7UL; a + 16 <= APPSEG[i].hi; a += 8) if (rq(a) == ti && rq(a - 8) == 0) { vt = a + 8; nv++; }
+    }
+    if (nv != 1) { lg("vtable: CAAPCtrl primary vtable found %d times -> refusing", nv); return 0; }
+    if (!app_seg(rq(vt), 1)) { lg("vtable: slot0 %#lx is not AppProjection code -> refusing", (unsigned long)rq(vt)); return 0; }
+    return vt - BASE_APP;
+}
+/* pick the table entry and resolve the vtable; 0 = OK */
+static int pick_fw(void) {
+    static const uint8_t PRO[] = { 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x89, 0xfb };   /* onStartAAPInterface */
+    for (int f = 0; f < NAPPFW && !FW; f++) {
+        uint8_t b[sizeof PRO];
+        if (sread(BASE_APP + APPFW[f].onstart, b, sizeof b) || memcmp(b, PRO, sizeof b)) continue;
+        if (str_at(APPFW[f].onstart_str, "void CAAPCtrl::onStartAAPInterface()")) continue;
+        FW = &APPFW[f];
+    }
+    if (!FW) { lg("LANDMARK FAIL: AppProjection matches no known firmware (onStartAAPInterface prologue + string) -> only 'status'"); return -1; }
+    uintptr_t d = derive_caap_vt();
+    if (FW->caap_vt && d && d != FW->caap_vt) { lg("LANDMARK FAIL: derived CAAPCtrl vtable %#lx != table %#lx", (unsigned long)d, (unsigned long)FW->caap_vt); return -2; }
+    CAAP_VT_RVA = FW->caap_vt ? FW->caap_vt : d;
+    if (!CAAP_VT_RVA) return -2;
+    lg("AppProjection firmware %s: onStartAAPInterface %#lx, CAAPCtrl vtable %#lx (%s)", FW->name, (unsigned long)FW->onstart,
+       (unsigned long)CAAP_VT_RVA, FW->caap_vt ? (d ? "table, derived agrees" : "table; derivation refused") : "derived");
     return 0;
 }
 
@@ -155,10 +285,13 @@ static int resolve(void) {
        qClassName, qInvoke, aaSetWCI, dmSetWifiService, dmGetDeviceType, dmSetDeviceType, dmCloseBt, dmCloseTcp, pAAMain);
     if (!qClassName || !qInvoke || !aaSetWCI || !dmSetWifiService || !dmGetDeviceType || !dmSetDeviceType ||
         !dmCloseBt || !dmCloseTcp || !pAAMain || !vt) { lg("RESOLVE FAIL: a symbol is missing -> refusing everything"); return -1; }
-    if ((uintptr_t)vt + 0x10 != BASE_LHU + LHU_VT_AAMAIN) {
-        lg("LANDMARK MISMATCH: _ZTV16CAndroidAutoMain+0x10=%#lx expected base+0x29CB80=%#lx -> refusing",
-           (unsigned long)vt + 0x10, (unsigned long)(BASE_LHU + LHU_VT_AAMAIN)); return -1;
+    uintptr_t got = (uintptr_t)vt + 0x10 - BASE_LHU;
+    if (FW->lhu_vt && got != FW->lhu_vt) {
+        lg("LANDMARK MISMATCH: _ZTV16CAndroidAutoMain+0x10 = base+%#lx, expected base+%#lx -> refusing",
+           (unsigned long)got, (unsigned long)FW->lhu_vt); return -1;
     }
+    LHU_VT_RVA = got;
+    if (!FW->lhu_vt) lg("liblinux-head-unit: CAndroidAutoMain vtable base+%#lx (from the symbol; not pinned for %s)", (unsigned long)got, FW->name);
     return 0;
 }
 
@@ -217,7 +350,9 @@ static void dump_state(const char *tag) {
 
 static int OK_LANDMARKS;
 static void cmd_status(void) {
-    lg("status: AppProjection base=%#lx liblinux-head-unit base=%#lx pid=%d", (unsigned long)BASE_APP, (unsigned long)BASE_LHU, getpid());
+    lg("status: AppProjection base=%#lx liblinux-head-unit base=%#lx pid=%d firmware %s", (unsigned long)BASE_APP, (unsigned long)BASE_LHU,
+       getpid(), FW ? FW->name : "UNKNOWN");
+    if (!FW || !CAAP_VT_RVA) return;
     uint8_t pb[sizeof ONSTART_ORIG];
     int pro = sread(BASE_APP + RVA_ONSTART, pb, sizeof pb) == 0 && memcmp(pb, ONSTART_ORIG, sizeof pb) == 0;
     lg("landmark onStartAAPInterface prologue @%#lx: %s", (unsigned long)(BASE_APP + RVA_ONSTART), pro ? "OK" : "MISMATCH");
@@ -592,24 +727,17 @@ static void cmd_density(int want) {
  *                  notice is not on screen, and AA did not come to the front by itself within delay_s (default 4),
  *                  queue the factory slot onCBVideoChange(true) on AppProjection's main thread = exactly what the
  *                  phone's own video-focus request does (factory gates apply). Never more than once per session. */
-#define RVA_GLOBAL_PTR 0x436A08UL
-#define RVA_GLOBAL_LDR 0xA2A75UL
-#define RVA_NOTICE_CMP 0x7D910UL
-#define RVA_NOTICE_KEY 0x1ACD88UL
-static const uint8_t GLOBAL_LDR_ORIG[] = { 0x48, 0x8b, 0x1d, 0x8c, 0x3f, 0x39, 0x00 };          /* mov rbx,[rip+0x393f8c] */
-static const uint8_t NOTICE_LEA_ORIG[] = { 0x48, 0x8d, 0x3d, 0xb1, 0xf4, 0x12, 0x00 };          /* @0x7D8D0 lea rdi,key */
-static const uint8_t NOTICE_CALL_ORIG[] = { 0xe8, 0x4b, 0x30, 0xfe, 0xff, 0x41, 0x89, 0xc4 };   /* @0x7D900 call read; mov r12d,eax */
-/* @0x7D910 cmp r12d,imm8 ; jne ; cmpl $0xa,0xf6c(%rbx) */
-static const uint8_t NOTICE_CMP_CTX[] = { 0x41, 0x83, 0xfc, 0x01, 0x0f, 0x85, 0xf6, 0xfe, 0xff, 0xff, 0x83, 0xbb, 0x6c, 0x0f, 0x00, 0x00, 0x0a };
+#define RVA_GLOBAL_PTR (FW->g_ptr)
+#define RVA_NOTICE_CMP (FW->n_cmp)
+/* 260128: @0xA2A75 mov rbx,[rip+X] -> singleton; @0x7D8D0 lea rdi,[rip+X] -> key; @0x7D900 call read; mov r12d,eax;
+   @0x7D910 cmp r12d,imm8 ; jne ; (context). Both rip-relative operands must land on the table's singleton / key. */
 static int aa_landmarks(void) {
-    uint8_t b[32];
-    if (sread(BASE_APP + RVA_GLOBAL_LDR, b, sizeof GLOBAL_LDR_ORIG) || memcmp(b, GLOBAL_LDR_ORIG, sizeof GLOBAL_LDR_ORIG)) return -1;
-    if (sread(BASE_APP + 0x7D8D0, b, sizeof NOTICE_LEA_ORIG) || memcmp(b, NOTICE_LEA_ORIG, sizeof NOTICE_LEA_ORIG)) return -2;
-    if (sread(BASE_APP + 0x7D900, b, sizeof NOTICE_CALL_ORIG) || memcmp(b, NOTICE_CALL_ORIG, sizeof NOTICE_CALL_ORIG)) return -3;
-    if (sread(BASE_APP + RVA_NOTICE_CMP, b, sizeof NOTICE_CMP_CTX)) return -4;
-    if (!(b[3] == 0x01 || b[3] == 0x7f)) return -4;
-    b[3] = 0x01; if (memcmp(b, NOTICE_CMP_CTX, sizeof NOTICE_CMP_CTX)) return -4;
-    if (sread(BASE_APP + RVA_NOTICE_KEY, b, 33) || memcmp(b, "APP_PROJECTION_AA_INITPOPUP_SHOW", 33)) return -5;
+    uint8_t v = 0;
+    if (pat(FW->g_ldr, "48 8b 1d ?? ?? ?? ??") || rip_target(FW->g_ldr, 3, 7) != FW->g_ptr) return -1;
+    if (pat(FW->n_lea, "48 8d 3d ?? ?? ?? ??") || rip_target(FW->n_lea, 3, 7) != FW->n_key) return -2;
+    if (pat(FW->n_call, FW->n_call_pat)) return -3;
+    if (pat(FW->n_cmp, FW->n_cmp_pat) || sread(BASE_APP + FW->n_cmp + 3, &v, 1) || !(v == 0x01 || v == 0x7f)) return -4;
+    if (str_at(FW->n_key, "APP_PROJECTION_AA_INITPOPUP_SHOW")) return -5;
     return 0;
 }
 static uint8_t *aa_global(void) {   /* the singleton is created once and never freed while AppProjection runs */
@@ -740,26 +868,26 @@ static void watch_start(void) {
  * 'navfocus 0' writes the factory bytes back. Anything not a validated CAAPCtrl goes straight to the original.
  * State for the hub / scripts: /tmp/.ndg_navfocus.json (written atomically; removed in mode 0).
  * Commands: navfocus [status] | navfocus 0..3 | navfocus owner N (seed the owner, read by the script from D-Bus). */
-#define RVA_NF_ROUTE      0x75D90UL
-#define RVA_NF_FOCUS      0x7C8D0UL
-#define RVA_NF_SNFC_GOT   0x435958UL
+#define RVA_NF_ROUTE      (FW->r_fn)
+#define RVA_NF_FOCUS      (FW->f_fn)
+#define RVA_NF_SNFC_GOT   (FW->snfc_got)
 #define NF_JSON "/tmp/.ndg_navfocus.json"
 #define OWNER_CAR 30
 #define OWNER_AA  111
 /* @0x75D90: push r15; push r14; push r13; push r12; push rbp; mov ebp,esi; push rbx */
 static const uint8_t NF_ROUTE_PRO[] = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x89, 0xf5, 0x53 };
-/* @0x75E88: mov rdi,[rbx+0x70]; test rdi,rdi; je; cmp ebp,0x6f; je; mov esi,1; call sendNaviFocusChange; mov byte [rbx+0xf30],0 */
-static const uint8_t NF_ROUTE_BODY[] = { 0x48, 0x8b, 0x7b, 0x70, 0x48, 0x85, 0xff, 0x74, 0x16, 0x83, 0xfd, 0x6f, 0x74, 0x3a, 0xbe, 0x01,
-                                         0x00, 0x00, 0x00, 0xe8, 0xc0, 0x14, 0xfa, 0xff, 0xc6, 0x83, 0x30, 0x0f, 0x00, 0x00, 0x00 };
-/* @0x75ED0: mov esi,2; call sendNaviFocusChange; jmp */
-static const uint8_t NF_ROUTE_PROJ[] = { 0xbe, 0x02, 0x00, 0x00, 0x00, 0xe8, 0x86, 0x14, 0xfa, 0xff, 0xeb, 0xcb };
+/* (table r_body_pat) @0x75E88: mov rdi,[rbx+0x70]; test rdi,rdi; je; cmp ebp,0x6f; je; mov esi,1; call sendNaviFocusChange;
+   mov byte [rbx+0xf30],0.   (r_proj_pat) @0x75ED0: mov esi,2; call sendNaviFocusChange; jmp */
 /* @0x7C8D0: push r15; push r14; mov r14,rdi; push r13; push r12; push rbp; push rbx */
 static const uint8_t NF_FOCUS_PRO[] = { 0x41, 0x57, 0x41, 0x56, 0x49, 0x89, 0xfe, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53 };
-/* @0x7CA1D: cmp bl,[r14+0xf30]; jne; mov rdi,[r14+0x70]; cmp bl,1; sbb esi,esi; add esi,2; call sendNaviFocusChange;
-   mov esi,0x20; mov [r14+0xf30],bl */
-static const uint8_t NF_FOCUS_BODY[] = { 0x41, 0x3a, 0x9e, 0x30, 0x0f, 0x00, 0x00, 0x75, 0x11, 0x49, 0x8b, 0x7e, 0x70, 0x80, 0xfb, 0x01,
-                                         0x19, 0xf6, 0x83, 0xc6, 0x02, 0xe8, 0x29, 0xa9, 0xf9, 0xff, 0xbe, 0x20, 0x00, 0x00, 0x00, 0x41,
-                                         0x88, 0x9e, 0x30, 0x0f, 0x00, 0x00 };
+/* (table f_body_pat) @0x7CA1D: cmp bl,[r14+0xf30]; jne; mov rdi,[r14+0x70]; cmp bl,1; sbb esi,esi; add esi,2;
+   call sendNaviFocusChange; mov esi,0x20; mov [r14+0xf30],bl.  Every call in these bodies must reach the GOT slot. */
+static uintptr_t call_got(uintptr_t call_rva) {   /* call rel32 -> PLT `jmp *[rip+X]` -> the GOT slot RVA */
+    uint8_t op = 0; if (sread(BASE_APP + call_rva, &op, 1) || op != 0xe8) return 0;
+    uintptr_t plt = rip_target(call_rva, 1, 5);
+    if (!plt || pat(plt, "ff 25 ?? ?? ?? ??")) return 0;
+    return rip_target(plt, 2, 6);
+}
 typedef void (*nf_route_fn)(void *ctrl, int owner);
 typedef void (*nf_focus_fn)(void *ctrl, char focus);
 typedef void (*nf_snfc_fn)(void *iface, int focus);
@@ -772,12 +900,12 @@ static pthread_mutex_t NF_LK = PTHREAD_MUTEX_INITIALIZER;
 static int nf_landmarks(void) {
     uint8_t b[64];
     if (sread(BASE_APP + RVA_NF_ROUTE, b, sizeof NF_ROUTE_PRO) || memcmp(b, NF_ROUTE_PRO, sizeof NF_ROUTE_PRO)) return -1;
-    if (sread(BASE_APP + 0x75E88, b, sizeof NF_ROUTE_BODY) || memcmp(b, NF_ROUTE_BODY, sizeof NF_ROUTE_BODY)) return -2;
-    if (sread(BASE_APP + 0x75ED0, b, sizeof NF_ROUTE_PROJ) || memcmp(b, NF_ROUTE_PROJ, sizeof NF_ROUTE_PROJ)) return -3;
+    if (pat(FW->r_body, FW->r_body_pat) || call_got(FW->r_body + 19) != FW->snfc_got) return -2;
+    if (pat(FW->r_proj, FW->r_proj_pat) || call_got(FW->r_proj + 5) != FW->snfc_got) return -3;
     if (sread(BASE_APP + RVA_NF_FOCUS, b, sizeof NF_FOCUS_PRO) || memcmp(b, NF_FOCUS_PRO, sizeof NF_FOCUS_PRO)) return -4;
-    if (sread(BASE_APP + 0x7CA1D, b, sizeof NF_FOCUS_BODY) || memcmp(b, NF_FOCUS_BODY, sizeof NF_FOCUS_BODY)) return -5;
-    if (sread(BASE_APP + 0x1B0480, b, 52) || memcmp(b, "void CAAPCtrlBase::onNaviRouteGuideApplication(int)", 52)) return -6;
-    if (sread(BASE_APP + 0x1AF780, b, 45) || memcmp(b, "void CAAPCtrlBase::onCBNaviFocusChange(bool)", 45)) return -7;
+    if (pat(FW->f_body, FW->f_body_pat) || call_got(FW->f_body + 21) != FW->snfc_got) return -5;
+    if (str_at(FW->r_str, "void CAAPCtrlBase::onNaviRouteGuideApplication(int)")) return -6;
+    if (str_at(FW->f_str, "void CAAPCtrlBase::onCBNaviFocusChange(bool)")) return -7;
     void *lh = dlopen("liblinux-head-unit.so", RTLD_NOW | RTLD_NOLOAD);
     NF_SNFC = lh ? (nf_snfc_fn)dlsym(lh, "_ZN21CAndroidAutoInterface19sendNaviFocusChangeEi") : NULL;
     if (!NF_SNFC || (uintptr_t)NF_SNFC != rq(BASE_APP + RVA_NF_SNFC_GOT)) return -8;
@@ -917,7 +1045,7 @@ static void cmd_navfocus(char *a) {
         if (r) { lg("navfocus: REFUSED - %s failed (%d); stock behaviour kept", "install", r); NF_MODE = 0; unlink(NF_JSON); return; }
     }
     NF_MODE = (int)m;
-    lg("navfocus: mode %d = %s; slots detoured (0x75D90, 0x7C8D0); owner %d", NF_MODE, nf_mode_name(NF_MODE), OWNER);
+    lg("navfocus: mode %d = %s; slots detoured (%#lx, %#lx); owner %d", NF_MODE, nf_mode_name(NF_MODE), (unsigned long)FW->r_fn, (unsigned long)FW->f_fn, OWNER);
     nf_json(NULL);
 }
 
@@ -975,13 +1103,13 @@ __attribute__((constructor)) static void ndg_init(void) {
        getpid(), (unsigned long)BASE_APP, (unsigned long)BASE_LHU);
     char exe[256] = ""; ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1); if (el > 0) exe[el] = 0;
     if (!BASE_APP || !BASE_LHU || !strstr(exe, "/AppProjection")) { lg("exe=%s is not AppProjection with liblinux-head-unit -> idle (nothing done)", exe); return; }
-    uint8_t pb[sizeof ONSTART_ORIG];
-    int pro = sread(BASE_APP + RVA_ONSTART, pb, sizeof pb) == 0 && memcmp(pb, ONSTART_ORIG, sizeof pb) == 0;
-    OK_LANDMARKS = pro && resolve() == 0;
+    OK_LANDMARKS = pick_fw() == 0 && resolve() == 0;
     lg("landmarks %s", OK_LANDMARKS ? "VALIDATED" : "FAILED -> only 'status' is accepted");
     AA_OK = OK_LANDMARKS ? aa_landmarks() : -9;
-    lg("AA start-up landmarks (notice read @0x7D910, global @0x436A08, key string) %s (%d)", AA_OK ? "FAILED -> aastate/notice/autoopen/fg refused" : "VALIDATED", AA_OK);
+    if (FW) lg("AA start-up landmarks (%s: notice read @%#lx, global @%#lx, key string) %s (%d)", FW->name, (unsigned long)FW->n_cmp,
+               (unsigned long)FW->g_ptr, AA_OK ? "FAILED -> aastate/notice/autoopen/fg refused" : "VALIDATED", AA_OK);
     NF_OK = OK_LANDMARKS ? nf_landmarks() : -9;
-    lg("navigation-focus landmarks (slots 0x75D90 / 0x7C8D0, sendNaviFocusChange GOT) %s (%d)", NF_OK ? "FAILED -> navfocus stays stock" : "VALIDATED", NF_OK);
+    if (FW) lg("navigation-focus landmarks (%s: slots %#lx / %#lx, sendNaviFocusChange GOT %#lx) %s (%d)", FW->name, (unsigned long)FW->r_fn,
+               (unsigned long)FW->f_fn, (unsigned long)FW->snfc_got, NF_OK ? "FAILED -> navfocus stays stock" : "VALIDATED", NF_OK);
     pthread_t t; pthread_create(&t, NULL, worker, NULL); pthread_detach(t);   /* return to dlopen fast */
 }

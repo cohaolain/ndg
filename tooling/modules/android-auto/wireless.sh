@@ -76,10 +76,12 @@ dltgrab(){   # the car's own DLT lines about the notice / resets / video focus /
       else strings "$f" 2>/dev/null | grep -E "$PAT" | tail -n 150; fi; done; } 2>&1 | ndg_scrub >> "$OUT/dlt_aa_notice.txt"; }
 MODE="${NDG_AA_MODE:-selftest}"
 BIN="$NDG_CODE/bin"
-EXP_APP=8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3,726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50
-EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865
+# 240710 (cheesedasher): AppProjection / head-unit / receiver only. Its vbtd-51 is not listed: ndg_vbtd_bridge.so has
+# 260128 addresses, so a full (wireless) start still refuses there; wired mode (notice, auto-open, navfocus) runs.
+EXP_APP=8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3,726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50,2ee895c2dcd3574150095ad2dfc51c7b651f5d269e549814f319e144e96afde8
+EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865,791a6321ad200be2019906a19170869a676e7067c9402cb7a14b7cca6f1b02aa
 EXP_VBT=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387
-EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563
+EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
 # key: payload.sh exports the per-stick one; a start from the hub / a re-arm reads the same file (on-car: a re-armed start
 # used a random key, and CarPlay then refused the shared AP as "different config")

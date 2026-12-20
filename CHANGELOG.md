@@ -25,6 +25,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   Ioniq 5 drive by cheesedasher.
 - **3D-High parked check** for the CAN TX test page: all four wheel speeds under 5 km/h (E-GMP has none of the Inster's
   can1 speed / brake frames, and no brake bit was found).
+- **Android Auto helper on firmware 240710 (wired mode, untested on a car):** ndg_aa_native now keeps a table of
+  AppProjection landmarks per firmware and picks the entry by its onStartAAPInterface prologue and string; 240710's
+  comes from cheesedasher's byte report. The CAAPCtrl vtable is found at run time from its C++ typeinfo (on 260128 it
+  agrees with the old fixed address). First-use notice skip, auto-open, aastate and navigation priority can now run
+  there. Wireless start still refuses on 240710 (the vbtd bridge has 260128 addresses only).
 
 #### Changed
 

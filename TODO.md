@@ -93,12 +93,17 @@ speeds, ~20 Hz while moving) now feeds the Speed page / N Sound and the 3D-High 
 
 ## Android Auto helper on firmware 240710 (per-firmware tables)
 
-ndg_aa_native.c hard-codes the 260128 AppProjection RVAs (onStartAAPInterface, CAAPCtrl vtable, notice check + its lea /
-call / 17-byte context, state singleton + loader, navi-focus slots + their three sendNaviFocusChange sites, GOT slot,
-Q_FUNC_INFO strings). Split them into a table per AppProjection build-id, like navi_mute_shim.c's FW[], and add 240710 once
-cheesedasher sends the rest (issue #3; so far: onStart 0x148F30, notice 0x7D2F0, key 0x1A9F20, GOT 0x432958, strings
-0x1BFC60 / 0x1AD5C0 / 0x1AC8C0; rodata looks shifted by -0x2EC0 and data by -0x3000 against 260128). navi_mute: 240710
-AppNavi build-id a0b7a1dc.. plus its six offsets (GOT, PLT, two call sites, SetCANMicomRecv, SetCANTPSENDMsg).
+ndg_aa_native.c has a 240710 entry in APPFW[] (cheesedasher's byte report of 2026-12-20, plus our own fixes: the route
+slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wildcarded). Passes on 260128 in the emulator;
+**not yet run on 240710**. From his first log on it, pin into the table: the derived CAAPCtrl vtable (logged
+"derived"), the head-unit vtable (logged "from the symbol"), and which landmark group, if any, fails. Still wanted from him:
+- AppProjection's build-id (`readelf -n`), so the table can be keyed by it.
+- vbtd-51 240710 offsets for ndg_vbtd_bridge.c (eventHandlerMap, gBrcmSppCb, BrcmSpp_send, UIPC_Ioctl_Client, ...);
+  until then wireless start refuses (its hash is not in wireless.sh EXP_VBT).
+- navi_mute: the full 20-byte AppNavi build-id (a0b7a1dc..), the st_value (function address) of SetCANMicomRecv and
+  SetCANTPSENDMsg (he sent the .dynstr string offsets), and which call sites sit inside those two. On 240710 his only two
+  candidates call the PLAIN QDBusAbstractInterface::call overload (GOT 0x6352240, PLT 0x10c3800, sites 0x2431022 /
+  0x2ad20f8), not the CallMode one the shim hooks: needs a second hook with the plain signature if confirmed.
 
 ## Preconditioning on E-GMP
 
