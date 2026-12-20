@@ -345,10 +345,8 @@ fi
 sec "S2 inject helper into AppProjection"
 # CarPlay's worker may be restarting AppProjection once for its media audio shim (carplay/worker.sh): wait for it, then
 # inject into the new process (aa_inject_stable re-resolves the pid). Bounded; a stale marker (worker gone) is ignored.
-_cw=0; while [ -f /tmp/.ndg_cp_shim_busy ] && [ "$_cw" -lt "${AA_CP_SHIM_WAIT:-90}" ]; do
-  _cpw=$(cat /tmp/.ndg_carplay.pid 2>/dev/null); [ -n "$_cpw" ] && [ -d "/proc/$_cpw" ] || break
-  [ "$_cw" = 0 ] && mark "S2 waiting for CarPlay's audio shim to restart AppProjection first (up to ${AA_CP_SHIM_WAIT:-90}s)"
-  chk_stop S2; sleep 1; _cw=$((_cw+1)); done
+[ -f /tmp/.ndg_cp_shim_busy ] && mark "S2 waiting for CarPlay's audio shim to restart AppProjection first (up to ${AA_CP_SHIM_WAIT:-90}s)"
+aa_cp_shim_wait "" "chk_stop S2"; _cw=$AA_CPW
 [ "$_cw" -gt 0 ] && { mark "S2 CarPlay's audio step done after ${_cw}s"; P=$(pidof1 AppProjection); }
 if grep -q ndg_aa_native.so /proc/$P/maps 2>/dev/null; then echo "  helper already loaded in pid $P" >>"$L"
 else

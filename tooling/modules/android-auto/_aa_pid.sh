@@ -23,6 +23,22 @@ aa_proc_age(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; [ -n "$_s" 
 # always paid a fresh 8 s: wireless.sh S0 then S2, and again in each arm.sh). Trusted only from uptime AA_FAST_MIN_UP
 # (45 s) on: the app manager's one restart of AppProjection was seen at ~37 s (inject "alive=NO"), so before that a
 # fresh watch is still required. AA_FAST_START=0: nothing read or written here, the old behaviour.
+# aa_cp_shim_wait [MAX_S=90] [EACH]: wait (bounded) while CarPlay's worker restarts AppProjection once for its media audio
+# shim (/tmp/.ndg_cp_shim_busy, carplay/worker.sh), so an injector lands in the NEW process. Sets AA_CPW = seconds waited.
+# EACH (optional) is eval'd every second (wireless.sh: chk_stop). Stale marker = ignored: the worker writes an empty marker
+# and its pid file (dead pid -> stale); payload.sh pre-writes the uptime before it launches the worker at plug, so the
+# EV model / nav arms launched right after cannot slip in before the worker's own marker (no pid file 20 s on -> stale).
+# On-car 2026-12-20 (stick inserted late): without this the worker re-armed every AA piece after its restart; the second
+# wireless start stopped the first mid bring-up (~45 s lost) and the EV model + nav receiver were armed twice.
+aa_cp_shim_wait(){
+  _cm=${1:-${AA_CP_SHIM_WAIT:-90}}; AA_CPW=0
+  while [ -f /tmp/.ndg_cp_shim_busy ] && [ "$AA_CPW" -lt "$_cm" ]; do
+    _cpw=$(cat /tmp/.ndg_carplay.pid 2>/dev/null)
+    if [ -z "$_cpw" ] || [ ! -d "$AA_PROC/$_cpw" ]; then
+      _ct=$(tr -cd '0-9' < /tmp/.ndg_cp_shim_busy 2>/dev/null | head -c 9); [ -n "$_ct" ] || break   # worker gone
+      [ $(( $(aa_uptime) - _ct )) -gt 20 ] && break; fi                                              # pre-marker, no worker
+    [ -n "${2:-}" ] && eval "$2"
+    sleep 1; AA_CPW=$((AA_CPW+1)); done; }
 AA_STABLE_CACHE=${AA_STABLE_CACHE:-/tmp/.ndg_aa_stable}
 aa_fast_on(){ _af=${AA_FAST_START:-$(sed -n 's/^AA_FAST_START=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)}; [ "${_af:-1}" = 1 ]; }
 aa_proc_start(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; _s=${_s##*) }; set -- $_s; [ $# -ge 20 ] || return 1; shift 19; echo "$1"; }

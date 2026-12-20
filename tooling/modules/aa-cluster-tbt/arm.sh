@@ -75,6 +75,8 @@ while [ -z "$P" ] && [ $i -lt $((W*2)) ]; do sleep 0.5 2>/dev/null || { sleep 1;
 # fresh boot: AppProjection is restarted once ~30-40 s after start-up -> wait for a pid that stays (android-auto/_aa_pid.sh;
 # 8 s watched, immediate on a warm head unit). On-car the injectors used the first pid and STOPped "alive=NO".
 . "$NDG_MODS/android-auto/_aa_pid.sh"
+# CarPlay restarting AppProjection for its audio shim (plug): wait, then use the new pid (_aa_pid.sh aa_cp_shim_wait)
+aa_cp_shim_wait; [ "$AA_CPW" -gt 0 ] && { echo "  waited ${AA_CPW}s for CarPlay's AppProjection restart" >>"$L"; P=$(pidof1 AppProjection); }
 _sp=$(aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 60 "$L"); [ -n "$_sp" ] && P=$_sp
 echo "  AppProjection pid=$P smack=$(cat /proc/$P/attr/current 2>/dev/null)" >>"$L"
 
@@ -134,6 +136,9 @@ echo "CAN side: logs/<ts>/CANTX_*.log 'nav-follow: GO' -> 'SENT id=0x115 ... | f
 grab
 
 WATCH=${AA_NAV_WATCH:-7200}
+# one watcher only: a re-arm (settings save, CarPlay restart, replug) replaces the previous one instead of adding a second
+# copier + sync every 10 s for the rest of the drive (on-car 2026-12-20: two nav watchers ran side by side)
+_wp=$(cat /tmp/.ndg_aanav_watch.pid 2>/dev/null); [ -n "$_wp" ] && tr '\000' ' ' < "/proc/$_wp/cmdline" 2>/dev/null | grep -q 'aa-cluster-tbt/arm.sh' && kill "$_wp" 2>/dev/null
 if [ "$WATCH" -gt 0 ] 2>/dev/null; then
   ( s=0; seen=""
     while [ $s -lt "$WATCH" ] && grep -q " $USB_MNT " /proc/mounts 2>/dev/null; do
@@ -143,6 +148,7 @@ if [ "$WATCH" -gt 0 ] 2>/dev/null; then
       done
       grab; sleep 10; s=$((s+10))
     done; grab; echo "### WATCH ended after ${s}s (milestones: ${seen:-none})" >>"$L"; sync ) >/dev/null 2>&1 </dev/null &
+  echo $! > /tmp/.ndg_aanav_watch.pid 2>/dev/null
   echo "watcher: copying the receiver log + record to the stick for up to ${WATCH}s (unplug stops it)" >>"$L"
 fi
 finish 0

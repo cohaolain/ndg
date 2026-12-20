@@ -314,6 +314,9 @@ fi
 if [ "$SUBRUN" != 1 ] && [ "$(setv CP_WIRELESS_AUTO)" = 1 ]; then
   if [ "$WIFI_HW" = 0 ]; then echo "CP_WIRELESS_AUTO=1 ignored: this head unit has no Wi-Fi radio" >>"$L"
   elif [ -f "$CODE/modules/carplay/start.sh" ]; then
+    # the worker may restart AppProjection once (audio shim): mark it busy now (uptime), so the EV model / nav arms launched
+    # below wait for it (android-auto/_aa_pid.sh aa_cp_shim_wait; stale after 20 s if no worker shows up)
+    cut -d. -f1 /proc/uptime > /tmp/.ndg_cp_shim_busy 2>/dev/null
     ( CP_AT_PLUG=1 sh "$CODE/modules/carplay/start.sh" ) >/dev/null 2>&1 </dev/null &
     CP_EARLY=1; echo "CP_WIRELESS_AUTO=1: CarPlay iAP2 worker launched early" >>"$L"; stamp "wireless CarPlay launched early (background)"
   else echo "CP_WIRELESS_AUTO=1 ignored: CarPlay module is not in this build" >>"$L"; fi

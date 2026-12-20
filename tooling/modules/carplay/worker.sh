@@ -123,7 +123,10 @@ cp_audio_up(){
     else _np=$(restart_ap); echo "audio shim: AppProjection restarted as stock (pid ${_np:-NONE yet - the launcher relaunches it; a reboot restores it})" >>"$L"; fi
     rm -f /run/iap2bt/cptun.up /run/iap2bt/cptun.down /run/iap2bt/cpnp.down
   fi
-  [ "$AA_IN" = 1 ] || aa_rearm_all 0   # our Android Auto patches lived in the old AppProjection (restart-projection.sh re-arms itself)
+  # our Android Auto patches lived in the old AppProjection (restart-projection.sh re-arms itself). Not at plug: payload.sh
+  # launched every AA piece itself and each waits for this step (aa_cp_shim_wait); re-arming here ran them twice and the
+  # second wireless start stopped the first mid bring-up (on-car 2026-12-20, stick inserted late: ~45 s lost).
+  [ "$AA_IN" = 1 ] || [ "${CP_AT_PLUG:-0}" = 1 ] || aa_rearm_all 0
 }
 cp_audio_down(){   # never restarts AppProjection (see above)
   [ "$SHIM" = 1 ] || { fw_bound && unbind_fw; return 0; }
