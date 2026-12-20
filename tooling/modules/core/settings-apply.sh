@@ -28,6 +28,7 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 # <<< mod:aa-cluster-tbt
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
+OLD_DBG=$(get DEBUG_TOOLS)
 OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
@@ -44,6 +45,14 @@ OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_R
   # RAM first: the hub re-reads it every 2 s, so a toggle shows / takes effect now, not after the stick write
   mv -f "$RAMC.tmp" "$RAMC"
   cp "$RAMC.stick" "$CONF" 2>>"$L" && sync; echo "saved:" >>"$L"; cat "$RAMC.stick" >>"$L"; rm -f "$RAMC.stick"; }
+# Developer tools switched OFF: stop what they started in this plug (their switches are hidden now, so nothing else would).
+# Only stop flags (each recorder closes its file itself, within a second or so); SSH is left alone (it may be the
+# session that is changing this). A recording paused here starts again only if Developer tools is on at the next plug.
+if [ "$OLD_DBG" = 1 ] && [ "$(get DEBUG_TOOLS)" != 1 ]; then
+  [ -f /tmp/.ndg_canrec ] && [ ! -f /tmp/.ndg_canrec.pause ] && : > /tmp/.ndg_canrec.pause && echo "developer tools off: CAN recording paused" >>"$L"
+  for _rp in screen:/tmp/.ndg_screen wrec:/tmp/.ndg_wrec; do _rf=${_rp#*:}; _p=$(cat "$_rf.pid" 2>/dev/null)
+    [ -n "$_p" ] && [ -d "/proc/$_p" ] && : > "${_rf}_stop" && echo "developer tools off: screen recording (${_rp%%:*}) stopping" >>"$L"; done
+fi
 # TRY_UNTESTED may have changed: recompute this car's support tiers (RUN_* / EV_MODEL_OK in ndg_car.conf, the hub's json)
 [ -f "$NDG_MODS/core/_support.sh" ] && sh "$NDG_MODS/core/_support.sh" >>"$L" 2>&1
 DPI=$(get AA_DPI)
