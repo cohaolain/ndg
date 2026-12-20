@@ -53,7 +53,7 @@ CASES = [  # (name, type, body, rc, expected subset of the JSON record)
  ("1.6 position: 1.3 km, 2 stops",0x8007, ld(1, ld(1, vi(1,1327)+ld(2,'1.3')+vi(3,3)) + vi(2,60))
                                   + ld(2, ld(1, vi(1,12000)) + ld(2,'12:00') + vi(3,900)) + ld(2, ld(1, vi(1,42000)) + ld(2,'12:30') + vi(3,2700)), 0,
                                   dict(distance_m=1327, disp_e3=1300, disp_unit=3, step_s=60, dest_m=42000, eta_hhmm="12:30", eta_s=2700, next_m=12000, ndest=2,
-                                       wps="12000/hh:mm0;42000/hh:mm00", angle=180, dest_name="Home", dest_kind="final")),
+                                       wps="12000/12:00/900;42000/12:30/2700", angle=180, dest_name="Home", dest_kind="final")),
  ("1.6 lane shape list, cue",     0x8006, ld(1, ld(1, vi(1,8)) + ld(3, ld(1, vi(1,4)) + ld(1, vi(1,1)+vi(2,1))) + ld(4, ld(1,'Turn right onto R100'))), 0,
                                   dict(mv=8, lanes="4+1*", cue="Turn right onto R100", road="Turn right onto R100", angle=-1)),
  # AA 1.6+ destination field 2 = charging station {1 departure Wh, 2 rated W, 3 planned s} (egmp-aa-ev-feat measurements)

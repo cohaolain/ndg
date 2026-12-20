@@ -34,7 +34,8 @@ feed(){ i=0; while [ -f "$T/feed.on" ]; do i=$((i+1)); printf '{"T":%d,"spd":%s,
 touch "$T/feed.on"; feed 60 30 60 70 & FP=$!
 printf 'NSOUND_PROFILE=0\nNSOUND_VOL=60\nNSOUND_IDLE_S=0\n' > "$T/live.conf"
 NS_FAST="$FEED" NS_STATUS="$ST" NS_SETTINGS="$T/live.conf" "$B" run > "$T/live.pcm" & SP=$!
-sleep 2.5; s=$(cat "$ST"); echo "$s" | grep -q '"st":"run"' && echo "$s" | grep -q '"g":[2-5]' && ok "following the feed: $(echo "$s" | grep -o '"rpm":[0-9]*,"g":[0-9]*')" || ko "live: $s"
+# switched on at a steady 60 km/h: N Sound joins in the gear that speed would be in (not 1st), so any gear but 1st
+sleep 2.5; s=$(cat "$ST"); echo "$s" | grep -q '"st":"run"' && echo "$s" | grep -q '"g":[2-8]' && ok "following the feed: $(echo "$s" | grep -o '"rpm":[0-9]*,"g":[0-9]*')" || ko "live: $s"
 rm -f "$T/feed.on"; wait $FP 2>/dev/null; sleep 2.2; s=$(cat "$ST"); echo "$s" | grep -q '"st":"no-data"' && ok "feed stopped -> no-data (silent)" || ko "after feed loss: $s"
 b0=$(stat -c %s "$T/live.pcm"); sleep 0.5; b1=$(stat -c %s "$T/live.pcm")
 python3 -I - "$T/live.pcm" "$b0" <<'PY' && ok "PCM after feed loss is silent (max |x| < 30)" || ko "PCM not silent after feed loss"

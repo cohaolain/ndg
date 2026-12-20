@@ -7,6 +7,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; BIN="$HERE/../../bin"; S="${CANSERVICE:-$
 CAP="${CAP:-$HERE/../../../../extras/test-captures/parked.can_capture.txt}"
 T=$(mktemp -d /tmp/cantx_test.XXXX); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
+# Street / destination text is hidden in CANService's log unless NDG_LOG_RAW=1 (privacy, since next); the cases below match
+# that text, so they run raw. One case at the end checks it stays hidden by default.
+export NDG_LOG_RAW=1
 ok(){ pass=$((pass+1)); echo "  PASS  $*"; }; ko(){ fail=$((fail+1)); echo "  FAIL  $*"; }
 if [ -f "$CAP" ]; then
   NDG_CANALL=$T/base_all.json NDG_CANDB=$T/db.json NDG_SRCCONF=/nonexistent "$BIN/ndg_canrx" --replay "$CAP" "$T/base_can.json" || { echo "replay failed"; exit 1; }
@@ -130,10 +133,10 @@ mk kona2d "j['CARCODE']='OS'"; mk nocode "j['CARCODE']=''"
 rc=$(run kona2d send 0x115 0D 00 00 0C 00 64 00 00); [ "$rc" = 3 ] && grep -q 'CARCODE AX' "$T/out" && ! grep -q DRYRUN "$T/out" && ok "0x115 refused on a 2D car that is not an Inster (Kona OS, rc 3)" || ko "115 kona2d rc=$rc $(cat "$T/out")"
 echo "TRY_UNTESTED=1" > "$T/tryonly.conf"
 rc=$(NDG_SETTINGS=$T/tryonly.conf run parked_i5 send 0x115 0D 00 00 0C 00 64 00 00); [ "$rc" = 3 ] && ! grep -q DRYRUN "$T/out" && ok "3D-High + TRY_UNTESTED only (no TRY_3D_CAN): 0x115 refused (rc 3)" || ko "3d tryonly rc=$rc $(cat "$T/out")"
-rc=$(run parked_i5 send 0x1E7 13 12 2E 00 00 08 09 00); grep -q 'DRYRUN.*ay=\[04 E8 08 31 12 2E 00 08 00 60 00\]' "$T/out" && grep -q '3D-THEORY 0x1E7 -> 0x4E8' "$T/out" && ok "3D-High + both opt-ins: 0x1E7 translated to 0x4E8 (nibbles swapped, distance LE, d6 mirrored)" || ko "3d 1E7 rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+rc=$(run parked_i5 send 0x1E7 13 12 2E 00 00 08 09 00); grep -q 'DRYRUN.*ay=\[04 E8 08 31 12 2E FF 08 00 60 00\]' "$T/out" && grep -q '3D-THEORY 0x1E7 -> 0x4E8' "$T/out" && ok "3D-High + both opt-ins: 0x1E7 translated to 0x4E8 (nibbles swapped, distance LE, d6 mirrored; byte 3 = the last 0x115 direction, FF before any)" || ko "3d 1E7 rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 rc=$(run parked_i5 send 0x115 0D 00 00 0C 00 64 00 00); grep -q 'DRYRUN.*ay=\[04 CC 08 0D 00 00 0C 64 00 00 00\]' "$T/out" && grep -q '3D-THEORY 0x115 -> 0x4CC' "$T/out" && ok "3D-High: 0x115 near right 100 m -> 0x4CC LE (64 00)" || ko "3d 115 near rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 rc=$(run parked_i5 send 0x115 43 00 00 0C 02 58 00 00); grep -q 'DRYRUN.*ay=\[04 CC 08 43 00 00 FF 58 02 F0 00\]' "$T/out" && ok "3D-High: 0x115 far right 600 m -> 0x4CC LE + d3=FF + d6=F0" || ko "3d 115 farm rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
-rc=$(run parked_i5 send 0x115 46 00 00 24 00 01 10 05); grep -q 'DRYRUN.*ay=\[04 CC 08 46 00 00 FF 01 00 01 50\]' "$T/out" && ok "3D-High: 0x115 far left 1.5 km -> 0x4CC LE + unit 01 + tenth 50" || ko "3d 115 km rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+rc=$(run parked_i5 send 0x115 46 00 00 24 00 01 10 05); grep -q 'DRYRUN.*ay=\[04 CC 08 46 00 00 FF 01 00 F1 50\]' "$T/out" && ok "3D-High: 0x115 far left 1.5 km -> 0x4CC LE, no direction, F1 (km) + tenth 50 (the IONIQ 6 capture's form)" || ko "3d 115 km rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 rc=$(run parked_i5 send 0x115 08 00 00 00 00 00 00 F0); grep -q 'DRYRUN.*ay=\[04 CC 08 08 00 00 00 00 00 00 00\]' "$T/out" && ok "3D-High: 0x115 clear -> 0x4CC 08 00 00 00 00 00 00 00" || ko "3d 115 clr rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 # AA_TBT_FAR3D=1 (beckershoff 18249fe): far distance in 100 m steps + tens of metres (the IONIQ 5's own frames); near unchanged
 printf 'TRY_UNTESTED=1\nTRY_3D_CAN=1\nAA_TBT_FAR3D=1\n' > "$T/far3d.conf"
@@ -250,7 +253,9 @@ PY
 feed(){ ( while :; do rec "$1" "$(cat "$2" 2>/dev/null)"; touch "$T"/*_all.json "$T"/*_can.json 2>/dev/null; sleep 0.4; done ) >/dev/null 2>&1 & echo $!; }
 NAV=$T/nav.json; OV=$T/ov.json; ST=$T/settings.conf
 export NDG_CHARGERS=$T/chargers.conf NDG_CHARGERS_RAM=$T/chargers.ram   # dry-run only overrides
-fol(){ c=$1; shift; touch "$T/${c}_all.json" "$T/${c}_can.json"; NDG_CANALL=$T/${c}_all.json NDG_CANJSON=$T/${c}_can.json NDG_AANAV=$NAV NDG_SETTINGS=$ST "$S" --dry-run "$@" > "$T/out" 2>&1; echo $?; }
+# The nav-follow cases below were written for the first-drive layout (AA_TBT_APPNAVI=0). Since next (2026-12-15) the default
+# is AppNavi's own layout; unless a case names AA_TBT_APPNAVI itself, fol() runs it in the classic layout (still a setting).
+fol(){ [ -f "$ST" ] && ! grep -q '^AA_TBT_APPNAVI=' "$ST" && echo "AA_TBT_APPNAVI=${TBT_APPNAVI:-0}" >> "$ST"; c=$1; shift; touch "$T/${c}_all.json" "$T/${c}_can.json"; NDG_CANALL=$T/${c}_all.json NDG_CANJSON=$T/${c}_can.json NDG_AANAV=$NAV NDG_SETTINGS=$ST "$S" --dry-run "$@" > "$T/out" 2>&1; echo $?; }
 nfr(){ grep -c "DRYRUN" "$T/out"; }
 echo "AA_CLUSTER_TBT=0" > "$ST"; echo '{}' > "$OV"; FP=$(feed "$NAV" "$OV")
 rc=$(fol moving nav-follow --for 2); [ "$rc" = 4 ] && [ "$(nfr)" = 0 ] && grep -q 'idle, nothing sent: setting AA_CLUSTER_TBT=0' "$T/out" && ok "setting AA_CLUSTER_TBT=0 -> idle, nothing sent (rc 4)" || ko "setting off rc=$rc $(cat "$T/out")"
@@ -258,12 +263,16 @@ printf '# x\nAA_CLUSTER_TBT=10\n' > "$ST"; rc=$(fol moving nav-follow --for 1); 
 rm -f "$ST"; rc=$(fol moving nav-follow --for 1); [ "$(nfr)" = 0 ] && ok "no settings file -> nothing sent" || ko "no settings $(cat "$T/out")"
 printf 'AA_EV_MODEL=1\nAA_CLUSTER_TBT=1\n' > "$ST"
 rc=$(fol moving nav-follow --for 3); grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort | uniq -c > "$T/b"
-grep -q 'ay=\[01 15 08 0D 00 00 0C 01 5E 00 00\]' "$T/b" && grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 58\]' "$T/b" && grep -q 'GO - setting AA_CLUSTER_TBT=1' "$T/out" \
-  && ok "WHILE MOVING (real capture: Vanz>0, wheels turning) + setting + fresh active record -> right 350 m 0D..0C 01 5E + bar 88 %" || ko "moving follow $(head -5 "$T/out")"
+grep -q 'ay=\[01 15 08 0D 00 00 0C 01 5E 00 00\]' "$T/b" && grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 3C\]' "$T/b" && grep -q 'GO - setting AA_CLUSTER_TBT=1' "$T/out" \
+  && ok "WHILE MOVING (real capture: Vanz>0, wheels turning) + setting + fresh active record -> right 350 m 0D..0C 01 5E + bar level 6/9 (3C)" || ko "moving follow $(head -5 "$T/out")"
 grep -q 'ay=\[04 9B 17 F0 52 00 69 00 6E 00 67 00 73 00 74 00 72 00 61 00 DF 00 65 00 00 00 \]' "$T/out" && ok "street from the phone 'Ringstraße' -> TP F0 UTF-16LE (ß = DF 00)" || ko "street $(grep TP "$T/out")"
 [ "$(grep -c 'ay=\[01 15 08 08 00 00 00 00 00 00 F0\]' "$T/out")" = 2 ] && grep -q 'time limit -> CLEAR' "$T/out" && ok "end of run -> 2x 0x115 CLEAR + bar 0" || ko "end clear $(tail -4 "$T/out")"
 [ -z "$(grep -o 'SetCANMicomRecv ay=\[.. ..' "$T/out" | grep -v 'ay=\[01 15$\|ay=\[01 23$\|ay=\[01 E7$')" ] && [ -z "$(grep -o 'SetCANTPMicomRecv ay=\[.. ..' "$T/out" | grep -v 'ay=\[04 9B$')" ] \
   && ok "only 0x115/0x123/0x1E7 + TP 0x49B ever appear ($(grep -c DRYRUN "$T/out") frames)" || ko "foreign ID in $(grep -o 'Recv ay=\[.. ..' "$T/out" | sort -u | tr '\n' ' ')"
+# no HU CAN-TX listener in the run above (no heartbeat): the 2 s keep-alive fallback (AA_TBT_REFRESH_S) re-sent the arrow
+[ "$(grep -c 'ay=\[01 15 08 0D 00 00 0C 01 5E 00 00\]' "$T/out")" -ge 2 ] && grep -q 'listener not running' "$T/out" && ok "no HU CAN-TX listener -> keep-alive fallback: the unchanged arrow is re-sent (AA_TBT_REFRESH_S, 2 s)" || ko "keep-alive $(grep -c '01 15 08 0D 00 00 0C 01 5E' "$T/out")"
+# with the listener alive (payload.sh's heartbeat): frames on change only, as AppNavi
+mkdir -p "$T/hu"; touch "$T/hu/.ndg_hu_alive"; NDG_HUDIR=$T/hu fol moving nav-follow --for 3 >/dev/null
 grep -o 't+ *[0-9]*ms\] DRYRUN would send SetCAN[A-Za-z]*Recv ay=\[0. .. ' "$T/out" | sed 's/t+ *\([0-9]*\)ms.*ay=\[\(0. ..\) /\1 \2/' > "$T/t"
 python3 -I - "$T/t" <<'EOF' && ok "<= 2 Hz per ID: every ID's frames >= 500 ms apart; nothing changes -> 0x115 sent ONCE, no keep-alive (AppNavi: on change only)" || ko "rate $(tr '\n' ' ' < "$T/t")"
 import sys
@@ -305,7 +314,8 @@ cx(){ echo "$1" > "$OV"; sleep 0.5; fol moving nav-follow --for 1 >/dev/null; gr
 cx '{"mv":7,"distance_m":1500}'   '01 15 08 46 00 00 24 00 01 10 05' "left 1.5 km -> far type 46, dir 24, 1 km + tenth 5"
 cx '{"mv":8,"distance_m":900}'    '01 15 08 43 00 00 0C 03 84 00 00' "900 m -> metres (MurzzZ: km only ABOVE 900), far type 43"
 cx '{"mv":8,"distance_m":901}'    '01 15 08 43 00 00 0C 00 00 10 09' "901 m -> 0.9 km"
-cx '{"mv":5,"distance_m":400}'    '01 23 08 FF FF FF 00 FF FF 00 00' "400 m -> far (bar off)"
+cx '{"mv":5,"distance_m":400}'    '01 15 08 0D 00 00 2A 01 90 00 00' "400 m -> near (near below 600 m since next)"
+cx '{"mv":5,"distance_m":650}'    '01 15 08 47 00 00 2A 02 8A 00 00' "650 m -> far (a fresh step at or above 600 m)"
 cx '{"mv":5,"distance_m":399}'    '01 15 08 0D 00 00 2A 01 8F 00 00' "399 m slight left -> near 0D dir 2A"
 cx '{"mv":25,"distance_m":120}'   '01 15 08 19 00 00 24 00 78 00 00' "fork left 120 m -> 19 .. 24"
 cx '{"mv":4,"distance_m":2000}'   '01 15 08 AD 00 00 0C 00 02 10 00' "keep right 2 km -> far fork AD .. 0C"
@@ -379,15 +389,15 @@ pc1 '{"dest_m":42300,"eta_s":1500,"dest_name":"Testvale Plaza","dests":"Testvale
 pc1 '{"dest_m":42300,"eta_s":1500,"dest_name":"Testvale Plaza, Testvale","dests":"Testvale Plaza, Testvale","ndest":1}'
 grep -q 'ay=\[02 27 08 FF 00 00 02 60' "$T/out" && ok "  + a name marked on an earlier plug (the button also writes <stick>/ndg-chargers.conf) still counts" || ko "stick list $(grep precond "$T/out" | head -2)"
 : > "$NDG_CHARGERS"
-pc1 '{"dest_m":42000,"eta_s":2700,"eta_hhmm":"12:30","dest_name":"Home","dest_kind":"final","dests":"IONITY Testvale | Home","ndest":2,"dchg":"350/30000/-1|-","wps":"12000/hh:mm0;42000/hh:mm00"}'
+pc1 '{"dest_m":42000,"eta_s":2700,"eta_hhmm":"12:30","dest_name":"Home","dest_kind":"final","dests":"IONITY Testvale | Home","ndest":2,"dchg":"350/30000/-1|-","wps":"12000/12:00/900;42000/12:30/2700"}'
 grep -q "ay=\[05 58 08 FF 00 00 00 00 01 80 78\]" "$T/out" && grep -q "route to 'IONITY Testvale', 12 km / 15 min" "$T/out" && ok "2 stops 'IONITY Testvale | Home' -> the first stop is the charger: 0x558 uses ITS 12 km / 15 min, not the final 42 km" || ko "multi $(grep -E 'precond|05 58' "$T/out" | head -4)"
 # no keyword / site-list guessing (the maintainer): a charger brand name alone, without the phone's field or the button, is NOT armed
 for d in 'IONITY Testvale' 'ESB Athlone' 'Maynooth Services' 'Testvale Plaza'; do
   pc1 '{"dest_m":30000,"eta_s":1500,"dest_name":"'"$d"'","dests":"'"$d"'","ndest":1}'
   [ "$(pcs)" = 0 ] && grep -q "(not a charger)" "$T/out" && ok "'$d' without the phone's charging-station field or the button -> not armed (no keywords)" || ko "keyword '$d' $(grep precond "$T/out" | head -2)"; done
-pc1 '{"dests":"Tesco Town | IONITY Testvale | Home","ndest":3,"dchg":"7/34999/-1|180/33744/-1|-","wps":"21000/hh:mm00","dest_m":21000,"eta_s":1200,"dest_name":"Tesco Town","dest_kind":"next stop"}'
+pc1 '{"dests":"Tesco Town | IONITY Testvale | Home","ndest":3,"dchg":"7/34999/-1|180/33744/-1|-","wps":"21000/12:20/1200","dest_m":21000,"eta_s":1200,"dest_name":"Tesco Town","dest_kind":"next stop"}'
 [ "$(pcs)" = 0 ] && grep -q "the phone's charging-station field (7 kW)" "$T/out" && grep -q 'AC-only' "$T/out" && ok "AA field 2: first charger stop is AC 7 kW -> never armed (even though a DC stop follows)" || ko "field2 AC $(grep precond "$T/out" | head -3)"
-pc1 '{"dests":"IONITY Testvale | Home","ndest":2,"dchg":"180/33744/-1|-","wps":"48000/hh:mm00","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale","dest_kind":"next stop"}'
+pc1 '{"dests":"IONITY Testvale | Home","ndest":2,"dchg":"180/33744/-1|-","wps":"48000/12:45/2700","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale","dest_kind":"next stop"}'
 python3 -I -c "
 k,m=48,45; d=[0xFF,0,0,0,0,k>>3,((k&7)<<5)|((m>>5)&0x1F),(m&0x1F)<<3]; print(' '.join('%02X'%x for x in d))" > "$T/e"
 grep -q 'ay=\[02 27 08 FF 00 00 02 60 00 00 00\]' "$T/out" && grep -q "ay=\[05 58 08 $(cat "$T/e")\]" "$T/out" && grep -q "the phone's charging-station field (180 kW)" "$T/out" && ok "AA field 2: DC 180 kW stop -> connector 3, 0x558 to that stop (48 km / 45 min)" || ko "field2 DC $(grep -E 'precond|05 58' "$T/out" | head -4)"
@@ -410,7 +420,7 @@ echo "== 7c. nav-follow display model (fixes after the drive: roundabouts, Maps 
 printf 'AA_CLUSTER_TBT=1\n' > "$ST"; echo '{}' > "$OV"; FP=$(feed "$NAV" "$OV"); sleep 0.5
 RB='"turn_side":"L","road":"Sample Street"'
 cx '{"mv":32,'"$RB"',"angle":90,"distance_m":50,"disp_e3":50000,"disp_unit":1}' '01 15 08 C9 00 00 24 00 32 00 00' "on-car roundabout (IE, clockwise) 1st exit 90 deg, 50 m -> AppNavi icon C9 (exit at 9 o'clock = left), dir 24"
-grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 0D\]' "$T/out" && grep -q 'roundabout (clockwise) 90 deg -> left' "$T/out" && ok "  + bar 13 % and the log names it" || ko "rb bar $(grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"
+grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 0A\]' "$T/out" && grep -q 'roundabout (clockwise) 90 deg -> left' "$T/out" && ok "  + bar level 1/9 and the log names it" || ko "rb bar $(grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"
 grep -q 'SetCANTPMicomRecv ay=\[04 9B .. F0 53 00 61 00' "$T/out" && ok "  + street 'Sample Street' is sent with a roundabout arrow" || ko "rb street $(grep TP "$T/out")"
 cx '{"mv":32,'"$RB"',"angle":180,"distance_m":120}' '01 15 08 C0 00 00 00 00 78 00 00' "roundabout 2nd exit 180 deg -> C0 straight on, dir 00"
 cx '{"mv":32,'"$RB"',"angle":270,"distance_m":120}' '01 15 08 C3 00 00 0C 00 78 00 00' "roundabout 270 deg (clockwise) -> C3 right, dir 0C"
@@ -423,15 +433,33 @@ printf 'AA_CLUSTER_TBT=1\nAA_TBT_ROUNDABOUT=0\n' > "$ST"
 cx '{"mv":32,'"$RB"',"angle":90,"distance_m":50}' '01 15 08 02 00 00 00 00 00 00 F0' "AA_TBT_ROUNDABOUT=0 -> no roundabout icon"
 grep -q 'AA_TBT_ROUNDABOUT=0' "$T/out" && ok "  + the log says why" || ko "rb off log $(grep 'arrow OFF' "$T/out")"
 printf 'AA_CLUSTER_TBT=1\n' > "$ST"
+# newer phones: androidx roundabout enter / exit types (43-46). On-car 2026-12-20 an exit (44, no angle) after a clockwise
+# roundabout showed "no turn"; now the way out of the circle (slight left CW / slight right CCW), enter + angle = the icon
+cx '{"mv":44,"distance_m":100}'   '01 15 08 0D 00 00 2A 00 64 00 00' "roundabout EXIT cw (type 44, no angle) -> near slight left 0D dir 2A"
+cx '{"mv":46,"distance_m":100}'   '01 15 08 0D 00 00 06 00 64 00 00' "roundabout EXIT ccw (type 46) -> near slight right 0D dir 06"
+cx '{"mv":43,"angle":90,"distance_m":50,"disp_e3":50000,"disp_unit":1}' '01 15 08 C9 00 00 24 00 32 00 00' "roundabout ENTER cw (type 43) + 90 deg -> roundabout icon C9 (as type 32)"
+cx '{"mv":47,"distance_m":100}'   '01 15 08 02 00 00 00 00 00 00 F0' "ferry boat left (type 47) -> no arrow (route active, no turn)"
+# the DEFAULT layout (AA_TBT_APPNAVI=1, AppNavi's own bytes on this car; since next): far = no direction + F nibbles,
+# near = bar level in 0x115 byte 7, 0x123 without a lane point, AppNavi's near roundabout code, route-end order on stop
+printf 'AA_CLUSTER_TBT=1\nAA_TBT_APPNAVI=1\n' > "$ST"
+cx '{"mv":7,"distance_m":1500}'   '01 15 08 46 00 00 FF 00 01 1F F5' "AppNavi layout: left 1.5 km -> far 46, no direction (FF), F1 + tenth 5"
+cx '{"mv":5,"distance_m":399}'    '01 15 08 0D 00 00 2A 01 8F 00 60' "AppNavi layout: 399 m slight left -> near 0D dir 2A, bar level 6 in byte 7"
+grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF FF 3C\]' "$T/out" && ok "  + 0x123 no lane point (FF FF FF ... FF) + bar 3C" || ko "appnavi 123 $(grep -o 'ay=\[01 23[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"
+grep -q 'ay=\[01 15 08 09 FF FF 00 FF FF FF FF\]' "$T/out" && grep -q 'ay=\[01 15 08 08 00 00 00 00 00 00 F0\]' "$T/out" && ok "  + end of run: route end 09 FF.. then 08 no route (AppNavi's cancel order)" || ko "appnavi end $(grep -o 'ay=\[01 15[0-9A-F ]*\]' "$T/out" | tr '\n' ' ')"
+cx '{"mv":32,"side":1,"angle":90,"distance_m":50,"disp_e3":50000,"disp_unit":1}' '01 15 08 21 00 00 24 00 32 00 10' "AppNavi layout: clockwise roundabout 90 deg, 50 m -> AppNavi's near code 21, dir 24, bar 1"
+# privacy: without NDG_LOG_RAW=1 the street from the phone never reaches the log (only its length)
+printf 'AA_CLUSTER_TBT=1\n' > "$ST"; echo '{}' > "$OV"; sleep 0.5; NDG_LOG_RAW=0 fol moving nav-follow --for 1 >/dev/null
+grep -q 'text hidden' "$T/out" && ! grep -q 'Ringstra' "$T/out" && ok "NDG_LOG_RAW unset -> street text hidden in the log ('(text hidden, N ...)')" || ko "privacy $(grep -c Ringstra "$T/out")"
+printf 'AA_CLUSTER_TBT=1\n' > "$ST"
 cx '{"mv":8,"distance_m":82,"disp_e3":80000,"disp_unit":1,"road":"towards R100"}' '01 15 08 0D 00 00 0C 00 50 00 00' "the hh:mm stop: phone 82 m, Maps shows 80 m -> cluster 80 m (the HU's own rounding)"
-grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 15\]' "$T/out" && grep -q 'shows 80 m (as Maps shows it' "$T/out" && ok "  + bar from the real 82 m (21 %)" || ko "82 bar $(grep -o 'ay=\[01 23[0-9A-F ]*\]' "$T/out" | sort -u)"
+grep -q 'ay=\[01 23 08 FF FF FF 00 FF FF 00 14\]' "$T/out" && grep -q 'shows 80 m (as Maps shows it' "$T/out" && ok "  + bar from the real 82 m (level 2/9)" || ko "82 bar $(grep -o 'ay=\[01 23[0-9A-F ]*\]' "$T/out" | sort -u)"
 cx '{"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3}' '01 15 08 43 00 00 0C 00 01 10 03' "phone 1327 m shown as '1.3 km' (unit km with one decimal) -> 1.3 km"
 cx '{"mv":23,"distance_m":8316,"disp_e3":8000,"disp_unit":2}' '01 15 08 AE 00 00 24 00 08 10 00' "phone 8316 m shown as '8 km' (whole km) -> 8.0 km, off-ramp left = far fork AE"
 cx '{"mv":8,"distance_m":1327,"disp_e3":800,"disp_unit":5}' '01 15 08 43 00 00 0C 00 01 10 03' "phone in miles -> own metric rounding of the metres (1.3 km)"
 grep -q 'nav-follow: destination page: no destination distance + ETA from the phone (dest_m -1' "$T/out" && grep -q 'AA_TBT_VER16' "$T/out" && ok "no destination from the phone -> logged once why the 2nd cluster page is blank" || ko "dest log $(grep destination "$T/out")"
 [ "$(grep -c 'destination page' "$T/out")" = 1 ] && ok "  (logged once per guidance, not every cycle)" || ko "dest log count $(grep -c 'destination page' "$T/out")"
 # AAP 1.6 record (rich 0x8006/0x8007): display string "1.3" km, final destination 42 km ETA 12:30 + its name, a charging stop before it
-R16='"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3,"dest_m":42000,"eta_hhmm":"12:30","eta_s":2700,"dest_name":"Home","ndest":2,"next_m":12000,"dests":"IONITY North | Home","wps":"12000/hh:mm0;42000/hh:mm00","fmt":2'
+R16='"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3,"dest_m":42000,"eta_hhmm":"12:30","eta_s":2700,"dest_name":"Home","ndest":2,"next_m":12000,"dests":"IONITY North | Home","wps":"12000/12:00/900;42000/12:30/2700","fmt":2'
 cx "{$R16}" '01 E7 08 10 00 2D 00 00 2A 0A 00' "AAP 1.6: destination 42 km, 45 min to go -> 0x1E7 10 00 2D 00 00 2A 0A 00 (remaining-time mode 0A, what AppNavi sends on this car)"
 grep -q 'ay=\[01 15 08 43 00 00 0C 00 01 10 03\]' "$T/out" && grep -q 'SetCANTPMicomRecv ay=\[04 9B 0C F4 00 48 00 6F 00 6D 00 65 00 00 00 \]' "$T/out" && ! grep -q 'destination page: no destination' "$T/out" \
   && ok "  + arrow 1.3 km (the phone's display string) + destination name 'Home' (TP F4 00); no 'blank page' note" || ko "1.6 rec $(grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"
@@ -472,8 +500,8 @@ echo '{"mv":8,"distance_m":100}' > "$OV"; sleep 0.5
 ( sleep 1.2; echo '{"mv":8,"distance_m":115}' > "$OV" ) & rc=$(fol moving nav-follow --for 6); wait
 grep -q 'ay=\[01 15 08 0D 00 00 0C 00 73 00 00\]' "$T/out" && ok "a small increase that persists >= 3 s is shown (115 m)" || ko "smooth persist $(grep -o 'ay=\[01 15[0-9A-F ]*\]' "$T/out" | uniq | tr '\n' ' ')"
 echo '{"mv":8,"distance_m":300}' > "$OV"; sleep 0.5
-( sleep 1.2; echo '{"mv":8,"distance_m":440}' > "$OV"; sleep 1.2; echo '{"mv":8,"distance_m":600}' > "$OV" ) & rc=$(fol moving nav-follow --for 4); wait
-grep -q 'ay=\[01 15 08 0D 00 00 0C 01 B8 00 00\]' "$T/out" && grep -q 'ay=\[01 15 08 43 00 00 0C 02 58 00 00\]' "$T/out" && ok "near/far hysteresis: 300 near -> 440 (re-route jump) stays near (0D) -> 600 far (43)" || ko "hyst $(grep -o 'ay=\[01 15[0-9A-F ]*\]' "$T/out" | uniq | tr '\n' ' ')"
+( sleep 1.2; echo '{"mv":8,"distance_m":650}' > "$OV"; sleep 1.2; echo '{"mv":8,"distance_m":850}' > "$OV" ) & rc=$(fol moving nav-follow --for 6); wait
+grep -q 'ay=\[01 15 08 0D 00 00 0C 02 8A 00 00\]' "$T/out" && grep -q 'ay=\[01 15 08 43 00 00 0C 03 52 00 00\]' "$T/out" && ok "near/far hysteresis (600 / 800 m, >= 4 s apart): 300 near -> 650 (re-route jump) stays near (0D) -> 850 far (43)" || ko "hyst $(grep -o 'ay=\[01 15[0-9A-F ]*\]' "$T/out" | uniq | tr '\n' ' ')"
 kill $FP 2>/dev/null; wait $FP 2>/dev/null
 # idle logging: the reason is logged when it changes, not every 500 ms (5308 of 8146 CANTX lines on were idle repeats)
 echo '{"active":0}' > "$OV"; FP=$(feed "$NAV" "$OV"); sleep 0.5; rc=$(fol moving nav-follow --for 3); kill $FP 2>/dev/null; wait $FP 2>/dev/null

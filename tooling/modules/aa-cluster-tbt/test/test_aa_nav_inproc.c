@@ -82,10 +82,10 @@ int main(int argc, char **argv){
   n=hex("08de021019",b);                                   OK(route(ep,0x8005,b,n)==0 && has("\"distance_m\":350,"),"0x8005 350 m -> distance_m 350");
   n=hex("0a040a02081912060a04486f6d65",b);
   OK(route(ep,0x8006,b,n)==0 && has("\"mv\":25,") && has("\"dest_name\":\"Home\""),"0x8006 rich fork left + destination 'Home'");
-  n=hex("0a050a0308b406120c0a0308e05f120531383a3436",b);
+  n=hex("0a050a0308b406120c0a0308e05f120531323a3334",b);
   OK(route(ep,0x8007,b,n)==0 && has("\"distance_m\":820,") && has("\"dest_m\":12256,") && has("\"eta_hhmm\":\"12:34\""),"0x8007 rich 820 m / 12256 m / 12:34");
   /* AAP 1.6 rich state: roundabout (32, exit 2, 180 deg), 2 lanes (straight highlighted | right), charger stop + home */
-  n=hex("0a1e0a070820100218b40112050a034d35301a060a04080110011a040a020805120e0a0c494f4e49545920536f72647312060a04486f6d65",b);
+  n=hex("0a1e0a070820100218b40112050a034d30301a060a04080110011a040a020805120e0a0c494f4e495459204e6f72746812060a04486f6d65",b);
   OK(route(ep,0x8006,b,n)==0 && has("\"mv\":32,") && has("\"angle\":180,") && has("\"ndest\":2,") && has("\"dests\":\"IONITY North | Home\""),"0x8006 1.6: roundabout angle 180, 2 destinations recorded");
   OK(logcount("DUMP #")>=1,"discovery: the rich message is logged as a decoded field tree (%d DUMP lines)",logcount("DUMP #"));
   n=hex("08",b);                                           OK(route(ep,0x8005,b,n)==0 && has("\"bad\":1,"),"truncated 0x8005: swallowed, counted bad, state kept");
