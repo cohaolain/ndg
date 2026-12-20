@@ -80,3 +80,35 @@ Within that window, with the shipped artifacts:
   success` → `[AA-DM] start() mController:0` (mController 0 → no `force` needed).
 - Not reached in the VM: DeviceManager readout + `selftest` (:5288) — the process died at the usual ~10 s mark right
   after the cold start ran. vbtd-51 is not running in the VM harness → bridge not exercised there.
+
+## Kia Sportage MY21 port (fw QLE_21.EUR.S5W_L.001.001.260820) — built + CAR-VALIDATED 2026-12-20
+
+Target binaries (owner's package, Sportage_MY21_EU; car type QLe, pvv 0x1e, gui 1, vbtd-51 unit = Wi-Fi chip present):
+AppProjection 282841b2…, liblinux-head-unit 8ede4130…, vbtd-51 36276845…, libreceiver-lib 70e12aed…
+(= the fingerprints wireless.sh now accepts as its third set; all four confirmed against the stick's own plug logs).
+
+Method: same as stage 1 (objdump/readelf/nm on the extracted rootfs; Ghidra not needed). Build: `-DNDG_TARGET_KIA`
+in ndg_aa_native.c + ndg_vbtd_bridge.c (260128 stays the default target). Landmarks re-derived:
+
+| What | 260128 | Kia 260820 | Notes |
+|---|---|---|---|
+| onStartAAPInterface | 0x14B9C0 | 0x14BC50 | prologue bytes identical |
+| CAAPCtrl vtable addr point | 0x432AD8 | 0x433AD8 | via metaObject 0x178DE0 → staticMetaObject 0x433C80; ctor store verified; typeinfo "8CAAPCtrl" |
+| CAAP-state singleton ptr | 0x436A08 | 0x437A08 | lazy getter: operator new(0xC8) |
+| singleton loader (mov rbx,[rip+X]) | 0xA2A75 | 0xA2D25 | rip target = the slot |
+| notice LEA / CALL / CMP | 0x7D8D0/0x7D900/0x7D910 | 0x7DB80/0x7DBB0/0x7DBC0 | CALL+CMP context bytes identical; LEA displacement differs (key string moved) |
+| notice key string | 0x1ACD88 | 0x1AD0C8 | |
+| navfocus route / focus slots | 0x75D90/0x7C8D0 | 0x76040/0x7CB80 | prologues identical; bodies: only the sendNaviFocusChange@plt call rel32 differs (0x76138/0x76180/0x7CCCD) |
+| QFI strings (route/focus) | 0x1B0480/0x1AF780 | 0x1B07C0/0x1AFAC0 | |
+| sendNaviFocusChange GOT | 0x435958 | 0x436958 | JUMP_SLOT reloc verified |
+| vbtd RECV / invoker / manager | 0x490EC0/0x499B40/0x499B80 | 0x490F20/0x499BA0/0x499BE0 | RECV prologue identical; key 0x2916 + node layout re-verified in the map's static init |
+| vbtd send / ioctl | 0x786D50/0x9231B0 | 0x786DB0/0x923200 | |
+| UNCHANGED: lhu _ZTV16CAndroidAutoMain+0x10, density site (getTargetDensity+0xD1), DeviceManager +0x28/+0x74/+0x79, CAndroidAutoMain+0x80160, WifiInfo 0xB0 layout | — | — | all re-verified identical in the disassembly |
+| UNCHANGED: libreceiver sendVersionRequest 0xF2E30 + ver16 site 0xF2E73 | — | — | |
+| UNCHANGED: vbtd eventHandlerMap 0xF786A0, event vtable 0xF3E030, gBrcmSppCb 0xF80900, slot stride 0xB0 | — | — | data symbols did not move; .text did (+0x60 in the SPP region) |
+
+Build note: the host toolchain (glibc 2.44 / gcc 16) can NO LONGER
+build these — _GNU_SOURCE now forces __isoc23_* (GLIBC_2.38) and dlopen/pthread resolve at GLIBC_2.34, neither on the
+car's 2.25; always build in the debian:jessie container (build_aa_native.sh, CONTAINER=podman + label=disable works).
+
+CAR-VALIDATED 2026-12-20: full wireless-AA session on the Sportage (owner test): everything works.

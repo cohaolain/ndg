@@ -2,7 +2,9 @@
  * Routes Android Auto and CarPlay iAP2 SPP (RFCOMM) bytes to protocol-specific workers.
  * AA uses a Unix socket; CarPlay uses the iap2bt BT_HDR RX/TX FIFOs. One live SPP slot is selected at a time.
  *
- * Verified on OUR vbtd-51 (sha256 55e21d07…, = MurzzZ Appendix A / Fidel10 stock):
+ * Verified on OUR vbtd-51 (sha256 55e21d07…, = MurzzZ Appendix A / Fidel10 stock);
+ * -DNDG_TARGET_KIA: the vbtd-51 of the Kia Sportage MY21 (QLe) fw ...260820 (sha256
+ * 36276845…; offsets re-derived from that binary 2026-12-20, see the per-target block):
  *   VBTSppManager::eventHandlerMap   0xF786A0  std::unordered_map<u16, std::function<void(T_VBT_EVENT_BASE*)>>
  *       node = { next@0, u16 key@8, functor(fnptr)@0x10, _M_manager@0x20, _M_invoker@0x28 }
  *       all entries are plain fn pointers: invoker 0x499B40, manager 0x499B80
@@ -48,19 +50,39 @@
 #include <unistd.h>
 
 #define DIR_ "/run/ndg_aa"
-#define RVA_MAP     0xF786A0UL
+/* ---- per-target offsets ---------------------------------------------------
+   Default: OUR vbtd-51 of fw 260128 (sha256 55e21d07…, = MurzzZ Appendix A / Fidel10 stock).
+   -DNDG_TARGET_KIA: the vbtd-51 of the Kia Sportage MY21 (QLe) fw QLE_21.EUR.S5W_L.001.001.260820
+   (sha256 36276845…). Derived 2026-12-20 from that binary: the .text moved (+0x60 in this
+   region), the data symbols did not. Re-verified there: the map's static init stores the
+   0x2916 node with the invoker/manager below and the RECV fn (key 0x2916 unchanged), the
+   RECV prologue is byte-identical, the event vtable and gBrcmSppCb are at the same addresses,
+   and the slot stride/fields (+0 in_use, +1 opened, +3 bdaddr, +0x0C uipc ch, +0x90 service
+   str) are unchanged (BrcmSpp_send: conn*0xB0 indexing; BrcmSpp_uipc_cback: event vptr). */
+#define RVA_MAP     0xF786A0UL   /* VBTSppManager::eventHandlerMap - same address in both targets */
+#if defined(NDG_TARGET_KIA)
+#define NDG_TARGET_STR "Kia vbtd-51 260820 (Sportage MY21, QLe)"
+/* Car-validated 2026-12-20: full wireless-AA session on the Sportage MY21 (user test). */
+#define RVA_RECV    0x490F20UL   /* VBTSppManager::VBTSppReceivedDataCfm; prologue identical to 260128 */
+#define RVA_INVOKE  0x499BA0UL   /* std::_Function_handler<void(T_VBT_EVENT_BASE*),...>::_M_invoke */
+#define RVA_MANAGER 0x499BE0UL   /* std::_Function_base::_Base_manager<...>::_M_manager */
+#define RVA_SEND    0x786DB0UL   /* BrcmSpp_send(conn, buf, len) */
+#define RVA_IOCTL   0x923200UL   /* UIPC_Ioctl_Client */
+#else
+#define NDG_TARGET_STR "260128 vbtd-51"
 #define RVA_RECV    0x490EC0UL
 #define RVA_INVOKE  0x499B40UL
 #define RVA_MANAGER 0x499B80UL
-#define RVA_EVVT    0xF3E030UL
-#define RVA_CB      0xF80900UL
 #define RVA_SEND    0x786D50UL
 #define RVA_IOCTL   0x9231B0UL
+#endif
+#define RVA_EVVT    0xF3E030UL   /* T_VBT_SPP_RECEIVED_DATA_CFM vtable address point - same in both targets */
+#define RVA_CB      0xF80900UL   /* gBrcmSppCb - same in both targets */
 #define EV_RECV     0x2916
 #define NSLOT 7
 #define SLOT 0xB0
 #define UIPC_REQ_RX_READY 8
-static const uint8_t RECV_ORIG[] = { 0x41,0x55,0x41,0x54,0x55,0x53,0x48,0x81,0xec,0x88,0x00,0x00 };
+static const uint8_t RECV_ORIG[] = { 0x41,0x55,0x41,0x54,0x55,0x53,0x48,0x81,0xec,0x88,0x00,0x00 };   /* identical in both targets */
 static const char AAUUID[] = "4de17a00-52cb-11e6-bdf4-0800200c9a66";
 /* Wireless iAP2 control UUID used by the CarPlay reference's ListenSPP registration. */
 static const char IAP2UUID[] = "00000000-deca-fade-deca-deafdecacaff";
@@ -388,7 +410,7 @@ __attribute__((constructor)) static void init(void) {
     LOG = fopen(DIR_ "/vbtd.log", "a");
     char exe[256] = ""; ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1); if (el > 0) exe[el] = 0;
     dl_iterate_phdr(phdr_cb, NULL);
-    lg("=== ndg_vbtd_bridge loaded into pid %d exe=%s base=%#lx", getpid(), exe, (unsigned long)BASE);
+    lg("=== ndg_vbtd_bridge [%s] loaded into pid %d exe=%s base=%#lx", NDG_TARGET_STR, getpid(), exe, (unsigned long)BASE);
     if (!strstr(exe, "/vbtd-51")) { lg("not vbtd-51 -> idle"); return; }
     VALID = resolve_and_find(1) == 0;
     { char cmd[] = DIR_ "/vbtd_cmd"; mkfifo(cmd, 0600); }   /* before the "landmarks" line: bridge-ensure.sh writes as soon as it sees it */
