@@ -289,6 +289,14 @@ if [ "$SUBRUN" != 1 ] && [ "$(setv SYSLOG_CAPTURE)" = 1 ] && [ -f "$CODE/modules
   ( sh "$CODE/modules/syslog/_capture.sh" "$OUT/system" plug ) </dev/null >/dev/null 2>&1 &
   stamp "system log capture started (background, 5 min) -> system/"
 fi
+# >>> mod:syslog
+# load / I/O / stall sampler for the whole plug (SYSMON=1, module syslog): RAM log, appended to logs/<ts>/sysmon.log every 30 s
+if [ "$SUBRUN" != 1 ] && [ "$(setv SYSMON)" = 1 ] && [ -f "$CODE/modules/syslog/_sysmon.sh" ]; then
+  _smp=$(cat /tmp/.ndg_sysmon.pid 2>/dev/null); [ -n "$_smp" ] && kill "$_smp" 2>/dev/null   # replug: the old sampler
+  ( sh "$CODE/modules/syslog/_sysmon.sh" "$BIN" "$OUT" ) </dev/null >/dev/null 2>&1 &
+  stamp "load sampler started -> sysmon.log"
+fi
+# <<< mod:syslog
 _d=$(setv AA_DPI); case "$_d" in ''|*[!0-9]*) _d=240;; esac   # 120-320 (AA page); 240 = factory, no patch
 if [ "$_d" -ge 100 ] && [ "$_d" -le 400 ] && [ "$_d" != 240 ]; then echo "$_d" > /tmp/.ndg_aa_dpi; else rm -f /tmp/.ndg_aa_dpi; fi
 # Wireless AA is the longest phone-critical startup chain. Start it immediately after the
@@ -456,15 +464,18 @@ cp "$BIN/ndg_canrx" "$W/ndg_canrx" 2>/dev/null && chmod 0755 "$W/ndg_canrx"   # 
 rm -f /tmp/.ndg_canrec.pause
 # can1 sources are permanent. Read by ndg_canrx + runner.
 printf 'CLIM_SRC=can1\nSPD_SRC=can1\nDTE_SRC=can0\nODO_SRC=can0\nSOC_SRC=can0\nKW_SRC=can0\n' > /tmp/.ndg_src.conf
-# CAN recording = a standard tool, ON by default (CAN_RECORD=1): receive-only, into recordings/can/<ts>/. The recorder
+# CAN recording = a developer tool (DEBUG_TOOLS=1, then CAN_RECORD=1, its default): receive-only, into recordings/can/<ts>/. The recorder
 # auto-pauses if the stick runs low on space (NDG_RECMIN_MB) so it can never crowd out the session log/outputs.
 CANREC=$(setv CAN_RECORD); case "$CANREC" in 0|1) ;; *) CANREC=1;; esac
+# ... but only with Developer tools on: the hub hides the switch (and the recorder page) when they are off, so a CAN_RECORD=1
+# left over from a test kept recording, unseen, on every plug (and the stick writes slowed everything else down)
+dbg || { [ "$CANREC" = 1 ] && CANREC_OFF="off (developer tools off; CAN_RECORD=1 waits for them)"; CANREC=0; }
 CANRECF="$HERE/recordings/can/$TS/can_all.log"
 if [ "$CANREC" = 1 ]; then mkdir -p "${CANRECF%/*}"; printf '%s\n' "$CANRECF" > /tmp/.ndg_canrec.tmp && mv -f /tmp/.ndg_canrec.tmp /tmp/.ndg_canrec
 else rm -f /tmp/.ndg_canrec; fi
 if [ -x "$W/ndg_canrx" ]; then
   NDG_LOG_RAW=$(setv LOG_RAW) "$W/ndg_canrx" /tmp/.ndg_can.json - 0 >>"$OUT/canrx.log" 2>&1 </dev/null &   # LOG_RAW=0: 0x515-0x517 + VIN-shaped frames zeroed
-  echo "CAN decoder (receive-only) pid=$! (all canN -> /tmp/.ndg_can.json); recording $([ "$CANREC" = 1 ] && echo "ON -> $CANRECF" || echo "off (CAN_RECORD=0)")" >>"$L"
+  echo "CAN decoder (receive-only) pid=$! (all canN -> /tmp/.ndg_can.json); recording $([ "$CANREC" = 1 ] && echo "ON -> $CANRECF" || echo "${CANREC_OFF:-off (CAN_RECORD=0)}")" >>"$L"
   if [ "$CANREC" = 1 ]; then _fk=$(df -Pk "$HERE" 2>/dev/null | tail -n 1 | sed 's/  */ /g' | cut -d' ' -f4)
     # estimate from the parked capture: 1.20 MB in 90 s = 13.0 KB/s ~ 48 MB/h (98 % of it is can1)
     echo "  recording: expect ~48 MB/h; stick free ${_fk:-?} KB -> ~$(( ${_fk:-0} / 1024 / 48 )) h; ndg_canrx logs the measured rate to canrx.log every 10 min" >>"$L"; fi
@@ -583,6 +594,7 @@ NDG plug session $TS  (${NDG_NAME:-NDG}, build $NDG_BUILD; one folder per plug i
                             plug to unplug ("<t_ms> <if> <ID> <dlc|F<len>=CAN FD> <bytes>", '#' = comments). 50 MB per part. Replay: ndg_canrx --replay
   runner.log, <script>.log  hub buttons + their output
   system/                   start-up system logs (SYSLOG_CAPTURE=1): SUMMARY.txt first, timeline.txt = vendor app restarts
+  sysmon.log                load sampler (SYSMON=1): CPU / busiest processes every 10 s, USB-stick writes, HOT = a stall + the tasks blocked
   startup/                  what the start-up notice waited for (copied ~100 s after start)
   <module>-<hhmmss>/        single runs of a module that has its own log (hub buttons)
   ../../recordings/screen/$TS/   screen video / snapshots (Developer tools › Screen)

@@ -16,6 +16,7 @@ bash "$M/android-auto/native/build_aa_native.sh"
 sh "$M/carplay/build_iap2bt.sh"          # Rust (static musl): host cargo, else docker
 sh "$M/carplay/cpaac/build_cpaac.sh"     # CarPlay media-audio shim (debian:jessie + libopus 1.6.1)
 bash "$M/screen/native/build_wrec.sh"
+bash "$M/syslog/build_sysmon.sh"
 echo "== third party (upstream source)"
 sh "$R/third_party/build_dropbear.sh"
 sh "$R/third_party/build_busybox.sh"
