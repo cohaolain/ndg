@@ -195,7 +195,7 @@ static struct {
   double theta_w, sph[4], ord_ph, half_ph, o2_ph;       /* whine / synth phases, firing-order + half-order tone phases */
   float dlL[4096], dlR[4096]; int wi; double wgL, wgR; int dL, dR;   /* exhaust pipe delay lines (waveguide) */
   bq_t mufL, mufR, shL, shR, tL, tR, inL, inR, bovf, hpL, hpR, syL, syR;
-  double dcL, dcR, dcxL, dcxR, master, mtgt, pk; long nshift, npop; char ev[64]; double ev_t;
+  double dcL, dcR, dcxL, dcxR, master, mtgt, pk; long nshift, npop; char ev[64]; double ev_t; int seeded;
   double clock;
   int st_mode; double st_len; int prnd, prnd_prev; double rev_ph;   /* v3: start style, gear selector (-1 unknown), reverse whine */
   double pop, pop_ph, pop_f; bq_t crL, crR;                         /* v3 bangs: snap (band-passed) + body + thump */
@@ -281,6 +281,15 @@ static double cruise(double dt){
 static void control(const in_t *in, double dt){
   const prof_t *p = E.p; E.clock += dt;
   /* inputs, smoothed (10 Hz steps -> no zipper) */
+  /* joined at speed (switched on mid-drive): take the first real speed as it is and start in the gear that speed would be
+     in, not in 1st (on-car 2026-12-20: on at 80 km/h -> 1st gear, 32 rev-limiter hits and six upshifts in one second).
+     Seeded on the first speed above 3 km/h, or after 2 s (standing still: nothing to do). */
+  if (!E.seeded && (in->spd > 3 || E.clock > 2.0)){ E.seeded = 1;
+    if (in->spd > 3){ E.spd = in->spd;
+      if (!p->synth && S.shifts){ int g = 1; double up = lerp(2300, p->redline - 250, pow(clampd(E.thr, 0, 1), 0.8));
+        while (g < p->ngear && E.spd * E.gk[g-1] > up) g++;
+        E.gear = g; E.rpm = fmax(p->idle, E.spd * E.gk[g-1]); E.since_shift = 0; }
+      ev("joined at speed"); } }
   E.spd += (in->spd - E.spd) * clampd(dt / 0.05, 0, 1);                     /* v2: lighter smoothing (latency) */
   E.tq += (in->tq - E.tq) * clampd(dt / 0.03, 0, 1); E.lon = in->lon;
   double apn = in->ap >= 0 ? clampd(in->ap / AP_FULL, 0, 1) : -1;
