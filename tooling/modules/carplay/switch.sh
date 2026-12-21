@@ -17,4 +17,8 @@ _p=$(cat /tmp/.ndg_carplay.pid 2>/dev/null); { [ -n "$_p" ] && [ -d "/proc/$_p" 
 _mac=$(sed -n "${_row}p" "$LST" | cut -f1)
 case "$_mac" in [0-9A-Fa-f][0-9A-Fa-f]:??:??:??:??:??) ;; *) say "row $_row is not in the paired-phone list"; exit 1;; esac
 _r=$(T 8 "$NDG_CODE/bin/iap2bt" switch "$_mac" 7099 2>&1 | tail -n 1)
-case "$_r" in *"-> OK"*) say "switching CarPlay to phone $_row of the paired list";; *) say "switch to phone $_row failed: ${_r#switch: }"; exit 1;; esac
+case "$_r" in
+  *"-> OK"*) say "switching CarPlay to phone $_row of the paired list";;
+  *"refused"*|*"timed out"*) echo "carplay switch: $_r" >>"$L"; say "switch failed: the CarPlay bridge is not answering"; exit 1;;
+  *) echo "carplay switch: $_r" >>"$L"; say "switch to phone $_row failed"; exit 1;;
+esac

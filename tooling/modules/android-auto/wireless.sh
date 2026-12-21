@@ -394,7 +394,7 @@ else
   [ -n "$AA_IPID" ] && P=$AA_IPID
   [ "$_irc" = 0 ] && grep -q ndg_aa_native.so /proc/$P/maps 2>/dev/null || { mark "STOP: inject into AppProjection failed (pid ${P:-none} alive=$([ -n "$P" ] && [ -d /proc/$P ] && echo yes || echo NO))"; teardown inject-fail; finish 5; }
 fi
-mark "S2 INJECTED native helper (pid $P)"
+mark "S2 native helper in AppProjection (pid $P)"
 wait_log "$NLOG" "worker: ready" 5 || mark "WARN: no helper log - SMACK may block AppProjection writing $D"
 grep -E "landmarks|RESOLVE|LANDMARK" "$NLOG" >>"$L" 2>/dev/null
 grep -q "landmarks VALIDATED" "$NLOG" || { mark "STOP: native landmarks not validated"; teardown landmarks; finish 6; }

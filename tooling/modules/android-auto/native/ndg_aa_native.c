@@ -114,12 +114,12 @@ static const appfw_t APPFW[] = {
 #define NAPPFW ((int)(sizeof APPFW / sizeof APPFW[0]))
 /* Generic mode (an AppProjection no entry matches): the wireless start needs only the CAAPCtrl vtable (derived from its
    typeinfo, then every instance's Qt className is checked), Qt's invokeMethod by slot NAME (returns false if the slot does not
-   exist) and liblinux-head-unit's exported symbols. The struct offsets it reads / writes are checked against the library's own
-   vtable symbols first (CAAPCtrl+0x70 -> CAndroidAutoInterface, CAndroidAutoMain+0x80160 -> DeviceManager). The notice patch,
+   exist) and liblinux-head-unit's exported symbols. DeviceManager / CAndroidAutoInterface have no vtables, so the member
+   offsets it reads / writes (DeviceManager +0x70/+0x74/+0x79, CAndroidAutoMain +0x80160) are checked in the library's
+   own exported code instead; CAAPCtrl+0x70 is only read (NULL = start needed). The notice patch,
    auto-open and navigation priority need per-firmware code addresses and are refused. UNTESTED on a car. */
 static const appfw_t FW_GENERIC = { "generic", 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0,  NULL,  0 };
 #define FW_IS_GENERIC (FW == &FW_GENERIC)
-static uintptr_t VT_AAIFACE, VT_DEVMGR;   /* absolute vtable address points from the symbols (0 = no symbol: not checked) */
 static const appfw_t *FW;                 /* the matched entry (NULL = unknown AppProjection: only 'status') */
 static uintptr_t CAAP_VT_RVA, LHU_VT_RVA; /* resolved (table or derived) */
 #define RVA_ONSTART   (FW->onstart)
@@ -148,19 +148,21 @@ static void cxxstr_set(cxxstr *s, const char *v) {
 static uintptr_t BASE_APP, BASE_LHU;
 typedef struct { uintptr_t lo, hi; int w, x; } seg;
 static seg APPSEG[8]; static int NAPPSEG;   /* AppProjection's PT_LOAD segments (absolute) */
+static void add_segs(struct dl_phdr_info *i, seg *S, int *N) {
+    for (int k = 0; k < i->dlpi_phnum && *N < 8; k++) {
+        const ElfW(Phdr) *ph = &i->dlpi_phdr[k]; if (ph->p_type != PT_LOAD) continue;
+        S[*N].lo = i->dlpi_addr + ph->p_vaddr; S[*N].hi = S[*N].lo + ph->p_memsz;
+        S[*N].w = !!(ph->p_flags & PF_W); S[*N].x = !!(ph->p_flags & PF_X); (*N)++;
+    }
+}
 static int phdr_cb(struct dl_phdr_info *i, size_t sz, void *d) {
     (void)sz; (void)d;
     if (!i->dlpi_name || !i->dlpi_name[0]) {
         if (!BASE_APP) {
-            BASE_APP = i->dlpi_addr;
-            for (int k = 0; k < i->dlpi_phnum && NAPPSEG < 8; k++) {
-                const ElfW(Phdr) *ph = &i->dlpi_phdr[k]; if (ph->p_type != PT_LOAD) continue;
-                APPSEG[NAPPSEG].lo = i->dlpi_addr + ph->p_vaddr; APPSEG[NAPPSEG].hi = APPSEG[NAPPSEG].lo + ph->p_memsz;
-                APPSEG[NAPPSEG].w = !!(ph->p_flags & PF_W); APPSEG[NAPPSEG].x = !!(ph->p_flags & PF_X); NAPPSEG++;
-            }
+            BASE_APP = i->dlpi_addr; add_segs(i, APPSEG, &NAPPSEG);
         }
     }
-    else if (strstr(i->dlpi_name, "liblinux-head-unit.so")) BASE_LHU = i->dlpi_addr;
+    else if (strstr(i->dlpi_name, "liblinux-head-unit.so") && !BASE_LHU) BASE_LHU = i->dlpi_addr;
     return 0;
 }
 
@@ -213,38 +215,43 @@ static uintptr_t rip_target(uintptr_t rva, int dpos, int len) {
     int32_t d; if (sread(BASE_APP + rva + dpos, &d, 4)) return 0;
     return rva + len + (intptr_t)d;
 }
-static int app_seg(uintptr_t a, int want_x) {
-    for (int i = 0; i < NAPPSEG; i++) if (a >= APPSEG[i].lo && a < APPSEG[i].hi && (!want_x || APPSEG[i].x)) return 1;
-    return 0;
+/* a class's vtable address point from the C++ ABI data: typeinfo name (read-only segment) <- typeinfo {vptr, name}
+   (writable segment, relocated) <- vtable {offset-to-top 0, &typeinfo, slot0...}. Each step must be unique. */
+static uintptr_t derive_vt(const char *nm, const seg *S, int N) {   /* absolute address point, 0 = refused */
+    size_t nl = strlen(nm) + 1; uintptr_t name = 0, ti = 0, vt = 0; int nn = 0, nt = 0, nv = 0;
+    for (int i = 0; i < N; i++) {
+        if (S[i].w) continue;
+        const char *lo = (const char *)S[i].lo, *hi = (const char *)S[i].hi, *p = lo;
+        while ((p = memmem(p, hi - p, nm, nl)) != NULL) { if (p > lo && p[-1] == 0) { name = (uintptr_t)p; nn++; } p++; }
+    }
+    if (nn != 1) { lg("vtable: typeinfo name %s found %d times -> refusing", nm, nn); return 0; }
+    for (int i = 0; i < N; i++) {
+        if (!S[i].w) continue;
+        for (uintptr_t a = (S[i].lo + 7) & ~7UL; a + 16 <= S[i].hi; a += 8) if (rq(a + 8) == name && rq(a)) { ti = a; nt++; }
+    }
+    if (nt != 1) { lg("vtable: typeinfo for %s found %d times -> refusing", nm, nt); return 0; }
+    for (int i = 0; i < N; i++) {
+        if (!S[i].w) continue;
+        for (uintptr_t a = (S[i].lo + 15) & ~7UL; a + 16 <= S[i].hi; a += 8) if (rq(a) == ti && rq(a - 8) == 0) { vt = a + 8; nv++; }
+    }
+    if (nv != 1) { lg("vtable: %s primary vtable found %d times -> refusing", nm, nv); return 0; }
+    int code = 0; for (int i = 0; i < N; i++) if (rq(vt) >= S[i].lo && rq(vt) < S[i].hi && S[i].x) code = 1;
+    if (!code) { lg("vtable: %s slot0 %#lx is not code of its library -> refusing", nm, (unsigned long)rq(vt)); return 0; }
+    return vt;
 }
 /* the CAAPCtrl vtable address point from the C++ ABI data: typeinfo name "8CAAPCtrl" (read-only segment) <- typeinfo
    {vptr, name} (writable segment, relocated) <- vtable {offset-to-top 0, &typeinfo, slot0...}. Each step must be
    unique. On 260128 this gives 0x432AD8 (checked against the table). Returns the RVA, 0 = refused. */
-static uintptr_t derive_caap_vt(void) {
-    static const char nm[] = "8CAAPCtrl"; uintptr_t name = 0, ti = 0, vt = 0; int nn = 0, nt = 0, nv = 0;
-    for (int i = 0; i < NAPPSEG; i++) {
-        if (APPSEG[i].w) continue;
-        const char *lo = (const char *)APPSEG[i].lo, *hi = (const char *)APPSEG[i].hi, *p = lo;
-        while ((p = memmem(p, hi - p, nm, sizeof nm)) != NULL) { if (p > lo && p[-1] == 0) { name = (uintptr_t)p; nn++; } p++; }
-    }
-    if (nn != 1) { lg("vtable: typeinfo name 8CAAPCtrl found %d times -> refusing", nn); return 0; }
-    for (int i = 0; i < NAPPSEG; i++) {
-        if (!APPSEG[i].w) continue;
-        for (uintptr_t a = (APPSEG[i].lo + 7) & ~7UL; a + 16 <= APPSEG[i].hi; a += 8) if (rq(a + 8) == name && rq(a)) { ti = a; nt++; }
-    }
-    if (nt != 1) { lg("vtable: typeinfo for CAAPCtrl found %d times -> refusing", nt); return 0; }
-    for (int i = 0; i < NAPPSEG; i++) {
-        if (!APPSEG[i].w) continue;
-        for (uintptr_t a = (APPSEG[i].lo + 15) & ~7UL; a + 16 <= APPSEG[i].hi; a += 8) if (rq(a) == ti && rq(a - 8) == 0) { vt = a + 8; nv++; }
-    }
-    if (nv != 1) { lg("vtable: CAAPCtrl primary vtable found %d times -> refusing", nv); return 0; }
-    if (!app_seg(rq(vt), 1)) { lg("vtable: slot0 %#lx is not AppProjection code -> refusing", (unsigned long)rq(vt)); return 0; }
-    return vt - BASE_APP;
-}
+static uintptr_t derive_caap_vt(void) { uintptr_t v = derive_vt("8CAAPCtrl", APPSEG, NAPPSEG); return v ? v - BASE_APP : 0; }
+
 /* pick the table entry and resolve the vtable; 0 = OK */
 static int pick_fw(void) {
     static const uint8_t PRO[] = { 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x89, 0xfb };   /* onStartAAPInterface */
+#ifdef NDG_FORCE_GENERIC   /* test builds only: exercise the generic mode on a known firmware */
+    for (int f = NAPPFW; f < NAPPFW && !FW; f++) {
+#else
     for (int f = 0; f < NAPPFW && !FW; f++) {
+#endif
         uint8_t b[sizeof PRO];
         if (sread(BASE_APP + APPFW[f].onstart, b, sizeof b) || memcmp(b, PRO, sizeof b)) continue;
         if (str_at(APPFW[f].onstart_str, "void CAAPCtrl::onStartAAPInterface()")) continue;
@@ -288,6 +295,31 @@ static setwci_fn aaSetWCI; static setbool_fn dmSetWifiService; static getint_fn 
 static setint_fn dmSetDeviceType; static closebt_fn dmCloseBt; static closetcp_fn dmCloseTcp;
 static void **pAAMain;
 
+/* does code at fn (first n bytes) contain an instruction "op modrm(mod 01 or 10, given reg/rm don't care) disp" ?
+   disp4 = 0 -> 8-bit displacement. Plain byte scan: a hit inside another instruction is possible but the four checks
+   together, each in the one function that owns the member, make a false pass on a changed layout very unlikely. */
+static int code_has_disp(const void *fn, size_t n, uint8_t op, uint32_t disp, int disp4) {
+    const uint8_t *c = fn; if (!c) return 0;
+    for (size_t i = 0; i + (disp4 ? 6 : 3) <= n; i++) {
+        if (c[i] != op) continue;
+        uint8_t md = c[i + 1] >> 6, rm = c[i + 1] & 7;
+        if (rm == 4) continue;   /* SIB form: not used for these members */
+        if (!disp4 && md == 1 && c[i + 2] == (uint8_t)disp) return 1;
+        if (disp4 && md == 2 && memcmp(c + i + 2, &disp, 4) == 0) return 1;
+    }
+    return 0;
+}
+static int lhu_offsets_ok(void *lh) {
+    void *getctl = dlsym(lh, "_ZN13DeviceManager17getControllerTypeEv");
+    void *bye = dlsym(lh, "_ZN16CAndroidAutoMain28handleByeByeResponseCallbackEv");
+    int a = code_has_disp(getctl, 32, 0x8b, 0x70, 0),             /* mov  0x70(%rdi),%eax      mController */
+        b = code_has_disp((void *)dmSetDeviceType, 512, 0x89, 0x74, 0) && code_has_disp((void *)dmGetDeviceType, 512, 0x8b, 0x74, 0),
+        c = code_has_disp((void *)dmSetWifiService, 32, 0x88, 0x79, 0),   /* mov %sil,0x79(%rdi) mWifiService */
+        d = code_has_disp(bye, 256, 0x8b, 0x80160, 1);              /* mov  0x80160(%rbx),%rdi   DeviceManager* */
+    lg("generic: liblinux-head-unit offsets  DeviceManager +0x70 %s, +0x74 %s, +0x79 %s; CAndroidAutoMain +0x80160 %s",
+       a ? "ok" : "MISSING", b ? "ok" : "MISSING", c ? "ok" : "MISSING", d ? "ok" : "MISSING");
+    return a && b && c && d ? 0 : -1;
+}
 static int resolve(void) {
     void *qt = dlopen("libQt5Core.so.5", RTLD_NOW | RTLD_NOLOAD);
     void *lh = dlopen("liblinux-head-unit.so", RTLD_NOW | RTLD_NOLOAD);
@@ -312,9 +344,10 @@ static int resolve(void) {
            (unsigned long)got, (unsigned long)FW->lhu_vt); return -1;
     }
     LHU_VT_RVA = got;
-    void *vi = dlsym(lh, "_ZTV21CAndroidAutoInterface"), *vd = dlsym(lh, "_ZTV13DeviceManager");
-    VT_AAIFACE = vi ? (uintptr_t)vi + 0x10 : 0; VT_DEVMGR = vd ? (uintptr_t)vd + 0x10 : 0;
-    if (FW_IS_GENERIC) lg("generic: offset checks via vtables CAndroidAutoInterface %s, DeviceManager %s", vi ? "yes" : "no symbol", vd ? "yes" : "no symbol");
+    /* generic mode: DeviceManager and CAndroidAutoInterface have no vtables (no virtual functions, so no typeinfo
+       either). Check instead that liblinux-head-unit's own exported code still uses the member offsets we read and
+       write: DeviceManager +0x70 / +0x74 / +0x79 and CAndroidAutoMain +0x80160. */
+    if (FW_IS_GENERIC && lhu_offsets_ok(lh) != 0) { lg("generic: liblinux-head-unit member offsets differ -> refusing"); return -1; }
     if (!FW->lhu_vt) lg("liblinux-head-unit: CAndroidAutoMain vtable base+%#lx (from the symbol; not pinned for %s)", (unsigned long)got, FW->name);
     return 0;
 }
@@ -361,8 +394,9 @@ static void *dm_of_u(void **aamain_out) {
     if (rq((uintptr_t)m) != BASE_LHU + LHU_VT_AAMAIN) { lg("mAAMain=%p but vtable %#lx != CAndroidAutoMain -> refusing", m, (unsigned long)rq((uintptr_t)m)); if (aamain_out) *aamain_out = NULL; return NULL; }
     void *dm = (void *)rq((uintptr_t)m + 0x80160);
     if (!dm || !readable((uintptr_t)dm, 0x80)) return NULL;
-    if (FW_IS_GENERIC && VT_DEVMGR && rq((uintptr_t)dm) != VT_DEVMGR) {
-        static int said; if (!said++) lg("generic: CAndroidAutoMain+0x80160 is not a DeviceManager on this firmware (vtable %#lx) -> refusing", (unsigned long)rq((uintptr_t)dm));
+    if (FW_IS_GENERIC && ((unsigned)*(int *)((char *)dm + 0x74) > 2 || *(uint8_t *)((char *)dm + 0x79) > 1)) {
+        static int said; if (!said++) lg("generic: DeviceManager fields look wrong (deviceType %d, mWifiService %d) -> refusing",
+                                         *(int *)((char *)dm + 0x74), *(uint8_t *)((char *)dm + 0x79));
         return NULL; }
     return dm;
 }
@@ -386,13 +420,15 @@ static void cmd_status(void) {
     else { int pro = sread(BASE_APP + RVA_ONSTART, pb, sizeof pb) == 0 && memcmp(pb, ONSTART_ORIG, sizeof pb) == 0;
     lg("landmark onStartAAPInterface prologue @%#lx: %s", (unsigned long)(BASE_APP + RVA_ONSTART), pro ? "OK" : "MISMATCH"); }
     void *c = find_caapctrl(1);
-    if (c) lg("CAAPCtrl=%p  +0x70 CAndroidAutoInterface=%p", c, *(void **)((char *)c + 0x70));
+    if (c) { void *ifc = *(void **)((char *)c + 0x70);
+        lg("CAAPCtrl=%p  +0x70 CAndroidAutoInterface=%p%s", c, ifc, FW_IS_GENERIC ? " (generic mode: offset not pinned, only read)" : ""); }
     dump_state("state");
 }
 
-static int aaiface_ok(void *iface) {   /* generic mode only: the +0x70 member must carry CAndroidAutoInterface's vtable */
-    if (!FW_IS_GENERIC || !VT_AAIFACE || !iface) return 1;
-    int ok; pthread_mutex_lock(&MAPS_LK); load_maps(); ok = readable((uintptr_t)iface, 8) && rq((uintptr_t)iface) == VT_AAIFACE; pthread_mutex_unlock(&MAPS_LK);
+static int aaiface_ok(void *iface) {   /* generic mode only: CAndroidAutoInterface has no vtable to check; the +0x70
+                                          member is only read (NULL = start needed), so require a readable heap pointer */
+    if (!FW_IS_GENERIC || !iface) return 1;
+    int ok; pthread_mutex_lock(&MAPS_LK); load_maps(); ok = readable((uintptr_t)iface, 0x40); pthread_mutex_unlock(&MAPS_LK);
     return ok;
 }
 static void cmd_coldstart(void) {
@@ -694,20 +730,21 @@ static int net_tune_on(void) {
     if (f) { while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "AA_NET_TUNE=0", 13)) v = 0; fclose(f); }
     return v;
 }
-static unsigned long TUNED[16]; static int NTUNED;
-static void tune_fd(int fd, int est) {
+static unsigned long TUNED[16]; static int TUNED_RB[16], NTUNED;   /* socket inode + the buffer size it got */
+static int tune_fd(int fd, int est) {
     int one = 1, rb = 2 * 1024 * 1024, pr = 5, tos = 0x88, bad = 0;
     bad += setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rb, sizeof rb) != 0;
     bad += setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) != 0;
+    bad += setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0;          /* first: IP_TOS also resets the priority */
     bad += setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &pr, sizeof pr) != 0;
-    bad += setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0;
     if (est) bad += setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof one) != 0;
     int got = 0; socklen_t gl = sizeof got; getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &got, &gl);
     lg("net tune: %s fd %d: rcvbuf %d B, nodelay, priority 5, tos 0x88%s%s", est ? "phone connection" : "listener", fd, got,
        est ? ", quickack" : "", bad ? " (some options refused)" : "");
+    return got;
 }
 /* recheck = also look again at sockets tuned before: liblinux-head-unit sets its own small SO_RCVBUF (16 KB per addioCable),
-   possibly after we tuned an accepted socket; one under 1 MB is tuned again (logged each time, so a fight shows) */
+   possibly after we tuned an accepted socket; one below the size it got from us is tuned again (logged, so a fight shows) */
 static void net_tune(int port, int recheck) {
     if (!port || !net_tune_on()) return;
     FILE *f = fopen("/proc/net/tcp", "r"); if (!f) return;
@@ -728,12 +765,13 @@ static void net_tune(int port, int recheck) {
         ssize_t l = readlink(pth, tg, sizeof tg - 1); if (l <= 0) continue; tg[l] = 0;
         unsigned long in; if (sscanf(tg, "socket:[%lu]", &in) != 1) continue;
         for (int k = 0; k < n; k++) if (ino[k] == in) {
-            int fd = atoi(e->d_name), seen = 0, rb = 0; socklen_t gl = sizeof rb;
-            for (int j = 0; j < NTUNED && j < 16; j++) if (TUNED[j] == in) seen = 1;
-            if (seen && (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rb, &gl) || rb >= 1024 * 1024)) continue;
-            if (seen) lg("net tune: fd %d receive buffer back at %d B (set by the head unit) - tuning again", fd, rb);
-            tune_fd(fd, st[k] == 0x01);
-            if (!seen) { TUNED[NTUNED % 16] = in; NTUNED++; } }
+            int fd = atoi(e->d_name), seen = -1, rb = 0; socklen_t gl = sizeof rb;
+            for (int j = 0; j < NTUNED && j < 16; j++) if (TUNED[j] == in) seen = j;
+            if (seen >= 0 && (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rb, &gl) || rb >= TUNED_RB[seen])) continue;
+            if (seen >= 0) lg("net tune: fd %d receive buffer back at %d B (set by the head unit) - tuning again", fd, rb);
+            int got = tune_fd(fd, st[k] == 0x01);
+            if (seen >= 0) TUNED_RB[seen] = got;
+            else { TUNED[NTUNED % 16] = in; TUNED_RB[NTUNED % 16] = got; NTUNED++; } }
     }
     closedir(d);
 }

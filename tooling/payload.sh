@@ -449,6 +449,12 @@ echo "wi-fi: WIFI_HW=$WIFI_HW ($_wsrc) pcb_version=${_pcb:-?} bt=${_hcd:-?} vbtd
 sh "$CODE/modules/core/_support.sh" >>"$L" 2>&1
 _drop=""          # modules whose pages/cards the hub hides on this car (none now: see the support tiers)
 EVOK=$(sed -n 's/^EV_MODEL_OK=\([01]\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | tail -n 1); EVOK=${EVOK:-0}
+# >>> mod:carplay
+# shared CarPlay shim (carplay/_cpaac.sh cp_stage_preload): the premount ran before the car was known; list the Android Auto
+# helpers again now, while the shim has not loaded them yet (it reads the list once, when AppProjection's libraries are up)
+if [ -f /run/.ndg_cp_fw/also.list ] && [ ! -f /run/iap2bt/also.done ] && [ -f "$CODE/modules/carplay/_cpaac.sh" ]; then
+  ( . "$CODE/modules/carplay/_cpaac.sh"; fw_bound && cp_stage_preload ); fi
+# <<< mod:carplay
 # /tmp/.ndg_build.json: the hub hides what this build/car does not have (format: tooling/modules/MODULES.conf header)
 _fj=""; for _f in $NDG_FEATURES; do case " $_drop " in *" $_f "*) continue;; esac; _fj="${_fj:+$_fj,}\"$_f\""; done
 _dj=""; for _f in $NDG_DEBUG_MODULES; do _dj="${_dj:+$_dj,}\"$_f\""; done

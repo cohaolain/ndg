@@ -104,6 +104,8 @@ _sp=$(aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 60 "$L"); [ -n "$_sp" ] &&
 echo "  AppProjection pid=$P smack=$(cat /proc/$P/attr/current 2>/dev/null) TracerPid=$(sed -n 's/^TracerPid:[[:space:]]*//p' /proc/$P/status)" >>"$L"
 
 sec "S1 config + control files (tmpfs only)"
+# made by the shim itself when CarPlay's audio shim loaded it (AppProjection's Smack label): relabel before writing
+command -v chsmack >/dev/null 2>&1 && for _f in "$CONF" "$SLOG" "$FIFO"; do [ -e "$_f" ] && chsmack -a '*' "$_f" 2>/dev/null; done
 DS=$(command -v dbus-send 2>/dev/null)
 # battery size: EV_AA_CAPACITY_WH (env, by hand) > the hub setting AA_EV_CAP_WH (Android Auto page; 0 = auto: the car's BMS
 # value, else its cars.json entry, else the fallback). core/settings-apply.sh rewrites the line + "reload"s on a change.

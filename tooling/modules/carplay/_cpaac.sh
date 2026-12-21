@@ -38,7 +38,7 @@ cp_stage_bind(){
   mv -f "$_rn.new" "$_rn"; mv -f "$_sn.new" "$_sn"; chmod 755 "$_rn" "$_sn"
   smk '_' /run/.ndg_cp_fw "$_rn" "$_sn"
   cp_runfiles
-  cp_stage_preload
+  rm -f /run/iap2bt/also.done; cp_stage_preload
   mount --bind "$_sn" "$FW" 2>>"$L" || { echo "audio shim: bind FAILED - skipped" >>"$L"; return 1; }
   return 0
 }
@@ -48,15 +48,29 @@ cp_stage_bind(){
 # knows, only from $CPFW), skips one that is already mapped, then writes /run/iap2bt/also.done "<pid> <n>". The arm scripts
 # (wireless.sh S2, ev-model/arm.sh, aa-cluster-tbt/arm.sh) wait for that (_aa_pid.sh aa_shim_preload_wait), find the helper
 # loaded and only re-arm it. An empty list = nothing preloaded: the injections work as before.
+cp_runf(){ for _f in "$@"; do : >> "$_f"; chmod 666 "$_f"; smk '*' "$_f"; done; }
+cp_fifo(){ [ -p "$1" ] || { rm -f "$1"; mkfifo "$1"; }; chmod 666 "$1"; smk '*' "$1"; }
 cp_sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
+# The same gates as payload.sh's own launches: the wireless helper not on a Bluetooth-only head unit (pcb 11/12, vbtd-63),
+# the EV model only on a car payload.sh accepted (EV_MODEL_OK=1 in /tmp/.ndg_car.conf). At plug the premount runs before the
+# car is identified, so payload.sh calls cp_stage_preload again after that (only while the shim has not loaded them yet:
+# it reads the list once, when AppProjection's receiver libraries are up).
 cp_stage_preload(){
-  _al=$CPFW/also.list; rm -f "$_al" "$_al.new" /run/iap2bt/also.done
-  [ "$(cp_sv CP_AA_PRELOAD)" = 0 ] && { echo "audio shim: CP_AA_PRELOAD=0 - Android Auto helpers are injected separately" >>"$L"; return 0; }
+  _al=$CPFW/also.list; rm -f "$_al.new"
+  [ "$(cp_sv CP_AA_PRELOAD)" = 0 ] && { rm -f "$_al"; echo "audio shim: CP_AA_PRELOAD=0 - Android Auto helpers are injected separately" >>"$L"; return 0; }
   _want=""; _pc=$(cp_sv AA_PRECOND)
-  [ "$(cp_sv AA_WIRELESS_AUTO)" = 1 ] && _want="$_want ndg_aa_native.so"
-  [ "$(cp_sv AA_EV_MODEL)" = 1 ] && _want="$_want ev_aa_model.so"
+  _pcb=$(tr -cd '0-9' < /sys/module/micom/parameters/pcb_version 2>/dev/null | head -c 4); _vb=$(basename "$(readlink -f /tmp/vbtd 2>/dev/null)" 2>/dev/null)
+  case "$_pcb:$_vb" in 11:*|12:*|*:vbtd-63) ;; *) [ "$(cp_sv AA_WIRELESS_AUTO)" = 1 ] && _want="$_want ndg_aa_native.so";; esac
+  [ "$(cp_sv AA_EV_MODEL)" = 1 ] && grep -qx 'EV_MODEL_OK=1' /tmp/.ndg_car.conf 2>/dev/null && _want="$_want ev_aa_model.so"
   { [ "$(cp_sv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; } && _want="$_want aa_nav.so"
   : > "$_al.new"; _got=""
+  # the helpers' run files, made here as the arm scripts make them (world-writable, Smack '*'): a helper loaded by the shim
+  # would otherwise create them itself with AppProjection's label, and the arm scripts (label '_') could not write them
+  for _so in $_want; do case "$_so" in
+    ndg_aa_native.so) mkdir -p /run/ndg_aa; chmod 777 /run/ndg_aa; : >> /run/ndg_aa/native.log; chmod 666 /run/ndg_aa/native.log
+      smk '*' /run/ndg_aa /run/ndg_aa/native.log;;
+    ev_aa_model.so) cp_runf /tmp/ev_aa_model.log /tmp/ev_aa_model.conf; cp_fifo /tmp/ev_aa_model.cmd;;
+    aa_nav.so) cp_runf /tmp/aa_nav.log /tmp/aa_nav.log.1 /tmp/aa_nav.conf /tmp/.ndg_aa_nav.json; cp_fifo /tmp/aa_nav.cmd;; esac; done
   for _so in $_want; do
     [ -f "$BIN/$_so" ] || continue
     cp "$BIN/$_so" "$CPFW/$_so.new" && mv -f "$CPFW/$_so.new" "$CPFW/$_so" || { rm -f "$CPFW/$_so.new"; continue; }   # new inode: never rewrite a mapped .so

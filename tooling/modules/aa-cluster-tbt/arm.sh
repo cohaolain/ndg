@@ -81,6 +81,8 @@ _sp=$(aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 60 "$L"); [ -n "$_sp" ] &&
 echo "  AppProjection pid=$P smack=$(cat /proc/$P/attr/current 2>/dev/null)" >>"$L"
 
 sec "S1 RAM files (tmpfs only)"
+# made by the receiver itself when CarPlay's audio shim loaded it (AppProjection's Smack label): relabel before writing
+command -v chsmack >/dev/null 2>&1 && for _f in "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO"; do [ -e "$_f" ] && chsmack -a '*' "$_f" 2>/dev/null; done
 setv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
 AAP16=$(setv AA_NAV_AAP16); AAP16=${AAP16:-${AA_NAV_AAP16:-1}}     # stick setting; default 1 = ask the phone for AAP 1.6 (rich nav)
 RICH=$(setv AA_NAV_RICH); RICH=${RICH:-${AA_NAV_RICH:-0}}           # stick setting; 1 = ask for 1.7 instead (experiment: more steps / new fields?)
