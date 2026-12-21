@@ -50,6 +50,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **navi_mute missed an AppNavi that started late:** it waited 4 minutes for the factory navigation at plug, then gave
+  up, so a stick inserted later, or a factory navigation not running yet, was never muted. It now keeps looking for
+  AppNavi for the whole drive and loads when it starts. It also runs with CarPlay cluster guidance alone
+  (CP_CLUSTER_TBT=1), as payload.sh already assumed. Found by cheesedasher.
 - **Stalls of 20-35 s in wireless Android Auto start-up and settings changes:** every module section header ran a global
   `sync`, which on a busy boot (or while the stick was being written) blocked until the whole stick was flushed. A cold
   boot sat in it twice before ListenSPP; re-arming after a projection restart, three times. The flush now runs in the

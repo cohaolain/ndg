@@ -503,8 +503,10 @@ fi
 # stop fighting ours while AA or CarPlay guides; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
 # refuses any AppNavi build / car family it has no landmarks for (Oldcustard e9a83a9; 2D landmarks added here).
 if [ "$(setv AA_NAVI_MUTE)" = 1 ] && { [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$(setv CP_CLUSTER_TBT)" = 1 ]; }; then
-  ( NAVI_MUTE_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ) >/dev/null 2>&1 </dev/null &
-  echo "AA_NAVI_MUTE=1: launched in background (navi_mute.so -> AppNavi)" >>"$L"
+  if [ -f "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ]; then
+    ( NAVI_MUTE_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/navi_mute.sh" ) >/dev/null 2>&1 </dev/null &
+    echo "AA_NAVI_MUTE=1: launched in background (navi_mute.so -> AppNavi; waits for AppNavi if it is not running)" >>"$L"
+  else echo "AA_NAVI_MUTE=1: NOT launched - modules/aa-cluster-tbt/navi_mute.sh missing from this build" >>"$L"; fi
 fi
 # Profile (vehicle settings): applied ON COMMAND only (Profile page › Apply now), never at plug (2026-12-17).
 # Wireless AA hotspot password is staged before the early launch; manual starts still generate

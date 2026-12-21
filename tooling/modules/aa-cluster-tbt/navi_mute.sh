@@ -15,6 +15,9 @@
 # Revert: NDG_REVERT=1 -> slot restored in place. CANService stopping, or AA_NAVI_MUTE=0, lets AppNavi's frames through
 #   within 3 s. Reboot (or an AppNavi restart) removes it.
 # Tunables: NAVI_MUTE_WAIT (s to wait for AppNavi, default 60; plug: 240)  NAVI_MUTE_WATCH (s to copy the log, default 7200)
+# AppNavi not running after NAVI_MUTE_WAIT (a late plug, or the factory navigation not started yet / closed): keep looking
+# every 10 s for up to NAVI_MUTE_WATCH s while the stick is in and load it when AppNavi appears (it can only fight our
+# cluster frames while it runs).
 . "$(dirname "$0")/../_common.sh"
 BIN="$NDG_CODE/bin"; SO=navi_mute.so
 SLOG=/tmp/navi_mute.log; FIFO=/tmp/navi_mute.cmd
@@ -38,7 +41,7 @@ fi
 
 sec "S0 guards"
 grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_NAVI_MUTE is not 1"; finish 2; }
-grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: AA_CLUSTER_TBT is not 1 (nothing of ours to protect)"; finish 2; }
+grep -q '^AA_CLUSTER_TBT=1\|^CP_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || { mark "REFUSED: neither AA_CLUSTER_TBT nor CP_CLUSTER_TBT is 1 (nothing of ours to protect)"; finish 2; }
 # The muted frames depend on the car family, and AppNavi's build-id alone does not tell it (one firmware serves several
 # cars): optCanDB 2/3 or "...High" = 3D-High; the Inster (car type AX, not 3D-High) = 2D; anything else = refused.
 _cdb=$(sed -n 's/^OPTCANDB=//p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
@@ -47,9 +50,15 @@ case "$_cdb" in 2|3|*High*|*high*) FAM=3DH;; *) [ "$_ins" = 1 ] && FAM=2D || FAM
 [ -n "$FAM" ] || { mark "REFUSED: neither a 3D-High car nor the Inster (optCanDB=${_cdb:-unknown}, INSTER=${_ins:-?})"; finish 2; }
 echo "  car family $FAM (optCanDB=${_cdb:-?}, INSTER=${_ins:-?})" >>"$L"
 for f in ndg_inject "$SO"; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
-W=${NAVI_MUTE_WAIT:-60}; i=0
+W=${NAVI_MUTE_WAIT:-60}; WATCH=${NAVI_MUTE_WATCH:-7200}; i=0
 while [ -z "$P" ] && [ $i -lt "$W" ]; do sleep 1; i=$((i+1)); P=$(pidof1 AppNavi); done
-[ -n "$P" ] || { mark "REFUSED: AppNavi not running (waited ${W}s)"; finish 3; }
+if [ -z "$P" ]; then
+  mark "AppNavi not running after ${W}s - watching for it for up to ${WATCH}s (loads when it starts)"; ndg_sync_bg
+  s=0; while [ -z "$P" ] && [ $s -lt "$WATCH" ] && ndg_stick_in && grep -q '^AA_NAVI_MUTE=1' /tmp/.ndg_settings.conf 2>/dev/null; do
+    sleep "${NAVI_MUTE_POLL:-10}"; s=$((s+${NAVI_MUTE_POLL:-10})); P=$(pidof1 AppNavi); done
+  [ -n "$P" ] || { mark "REFUSED: AppNavi did not start (watched ${s}s, or the stick / AA_NAVI_MUTE went)"; finish 3; }
+  echo "  AppNavi appeared after ${W}s + ${s}s (pid $P)" >>"$L"
+fi
 # a freshly started AppNavi: wait until the same pid has lived 10 s (it restarts during boot on some starts)
 sleep 10; [ "$(pidof1 AppNavi)" = "$P" ] || { P=$(pidof1 AppNavi); sleep 10; }
 [ -n "$P" ] && [ "$(pidof1 AppNavi)" = "$P" ] || { mark "REFUSED: AppNavi keeps restarting"; finish 3; }
@@ -95,7 +104,6 @@ else mark "STOP: loaded but NOT armed (landmark validation refused - nothing hoo
 grab
 
 # watcher: log to the stick; if AppNavi restarts (new pid, shim gone) load it again, at most 3 times
-WATCH=${NAVI_MUTE_WATCH:-7200}
 if [ "$WATCH" -gt 0 ] 2>/dev/null; then
   ( s=0; re=0
     while [ $s -lt "$WATCH" ] && grep -q " $USB_MNT " /proc/mounts 2>/dev/null; do
