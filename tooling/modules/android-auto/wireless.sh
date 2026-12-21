@@ -70,10 +70,31 @@ probe_bg(){ ( probe "$1" ) </dev/null >/dev/null 2>&1 & }
 dltgrab(){   # the car's own DLT lines about the notice / resets / video focus / device identity, with timestamps
   PAT='handleSystemDefaultSet|onNotifySystemDefaultSet|NotifySystemDefaultSet|slotFactoryResetAll|FactoryReset|ResetAll|onNotifyFactoryReset|INITPOPUP|init poup|init popup|InitPopup|handleSystemPopupResponse|onCBServiceDiscoveryRequest|callbackServiceDiscoveryRequest|onCBVideoChange|pending. IsAgreed|requestScreenTransition|updatePendingVideoFocus|onStandbyStatus|IsAgreed|Let.s Start Android Auto|Connected  AndroidAuto|Enabled  AndroidAuto'
   ndg_raw && PAT="$PAT|updateDevName|DevName|setBTConnectInfo"   # PRIVACY: phone name / BT connect lines only with LOG_RAW=1
+  [ -n "${2:-}" ] && PAT=$2   # $2 = another pattern, $3 = its file in $OUT, $4 = how many of the newest DLT files (4)
   { echo "### $1 $(ts) uptime $(cut -d' ' -f1 /proc/uptime)"
-    for f in $(ls -t /log_data/dltlog/* 2>/dev/null | head -n 4); do echo "== $f"
+    for f in $(ls -t /log_data/dltlog/* 2>/dev/null | head -n "${4:-4}"); do echo "== $f"
       if command -v dlt-convert >/dev/null 2>&1; then dlt-convert -a "$f" 2>/dev/null | grep -E "$PAT" | tail -n 200
-      else strings "$f" 2>/dev/null | grep -E "$PAT" | tail -n 150; fi; done; } 2>&1 | ndg_scrub >> "$OUT/dlt_aa_notice.txt"; }
+      else strings "$f" 2>/dev/null | grep -E "$PAT" | tail -n 150; fi; done; } 2>&1 | ndg_scrub >> "$OUT/${3:-dlt_aa_notice.txt}"; }
+# Hold phase: a phone session that ends while the hold runs (the phone's TCP connection on :5288 is gone; the phone
+# normally comes back by itself) used to leave nothing on the stick: native.log / vbtd.log were last copied 20 s after the
+# first connect. drop_report N HOLD_S writes what tells the causes apart, at the drop:
+#   log.txt             the helper's and the bridge's lines since the last report (who closed first: Bluetooth, TCP),
+#                       the hotspot's station events (did the phone leave the Wi-Fi, and with which reason), the stations
+#                       still associated (signal, failed / retried frames), the Wi-Fi driver's kernel lines
+#   dlt_aa_drop.txt     the head unit's own reason, from its DLT: a ByeBye from the phone (and its reason), a ping timeout,
+#                       a TCP error, a framing error
+#   native.log, vbtd.log copied again (also once a minute while held, when they grew)
+AA_DROP_PAT='BYEBYE|[Bb]ye[Bb]ye|UNRECOVERABLE_ERROR|TCP_CONNECTION_ERROR|handleTcpConnectionError|Ping Timeout|[Ff]raming [Ee]rror|Disconnected +AndroidAuto|was disconnected from the mobile|disconnect from client|WifiDisconnect|AA-TCP'
+drop_report(){
+  mark "session lost #$1 after ${2}s held: no phone connection on :5288 (evidence: lines below, dlt_aa_drop.txt, native.log, vbtd.log)"
+  { echo "-- helper + Bluetooth bridge since the last report --"; { tail -n +$((${_rn:-$_n0}+1)) "$NLOG"; tail -n +$((${_rv:-$_v0}+1)) "$VLOG"; } 2>/dev/null | grep -v "aawatch:" | tail -n 40
+    echo "-- hotspot station events (wpa_supplicant, epoch times) --"; grep -E "AP-STA-|EAPOL|deauth|disassoc|AP-DISABLED" /run/ndg_projection_ap/wpa.log 2>/dev/null | tail -n 8
+    echo "-- stations associated now --"; _sd=$(T 4 iw dev "$W0" station dump 2>/dev/null | grep -iE "^Station|signal|inactive|tx failed|tx retries|bitrate|connected time")
+    [ -n "$_sd" ] && echo "$_sd" || T 4 wpa_cli -p /run/ndg_projection_ap/ctrl -i "$W0" all_sta 2>&1 | grep -iE "^[0-9a-f]{2}:|signal|rx_packets|tx_packets|inactive|connected_time|Failed"
+    echo "-- kernel, Wi-Fi driver --"; dmesg 2>/dev/null | grep -iE "dhd|cfg80211|$W0" | tail -n 12; } 2>&1 | ndg_scrub >>"$L"
+  _rn=$(wc -l < "$NLOG" 2>/dev/null); _rn=${_rn:-0}; _rv=$(wc -l < "$VLOG" 2>/dev/null); _rv=${_rv:-0}   # own counters: the hold's end check keeps reading from _n0
+  ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"
+  ( dltgrab "session lost #$1" "$AA_DROP_PAT" dlt_aa_drop.txt 8; ndg_sync_bg ) </dev/null >/dev/null 2>&1 & }
 MODE="${NDG_AA_MODE:-selftest}"
 BIN="$NDG_CODE/bin"
 # 240710 (cheesedasher): AppProjection / head-unit / receiver only. Its vbtd-51 is not listed: ndg_vbtd_bridge.so has
@@ -580,7 +601,17 @@ case "$got" in
         [ $((s % 10)) = 0 ] || { [ -f "$STOPF" ] && break; continue; }
         sh "$NDG_MODS/android-auto/projection-ap.sh" guard 2>&1 | grep "^guard: re" >>"$L"   # every 10 s while held (Oldcustard 0540683)
         _na=$(grep -c "NOTICE_ANSWERED" "$NLOG" 2>/dev/null); [ "${_na:-0}" -gt "${_nb:-0}" ] && { _nb=$_na; sleep 2; probe "76-notice-answered#$_na"; ndg_scrub_cp "$NLOG" "$OUT/native.log"; dltgrab "notice answered"; }
-        newlines | grep -q "bridge: closed\|ending native session" && break; [ -f "$STOPF" ] && break; done
+        newlines | grep -q "bridge: closed\|ending native session" && break; [ -f "$STOPF" ] && break
+        # the phone's connection ended / came back while held (helper: "no established :5288 connection" /
+        # "PHONE_TCP_CONNECTED"): report each drop with its evidence (at most 40 a plug), note each return
+        _dc=$(grep -c "no established :" "$NLOG" 2>/dev/null); _pc=$(grep -c "PHONE_TCP_CONNECTED on" "$NLOG" 2>/dev/null)
+        [ -n "${_dc0:-}" ] || { _dc0=${_dc:-0}; _pc0=${_pc:-0}; _dk=0; _lc=0; }
+        if [ "${_dc:-0}" -gt "$_dc0" ]; then _dc0=$_dc; _dk=$((_dk+1)); _dt0=$s
+          if [ "$_dk" -le 40 ]; then drop_report "$_dk" "$s"; else mark "session lost #$_dk after ${s}s held (no more evidence this plug: 40 reports written)"; fi; fi
+        [ "${_pc:-0}" -gt "$_pc0" ] && { _pc0=$_pc; mark "phone connected again (#$_pc on this boot; $((s - ${_dt0:-$s}))s after the loss was seen, checked every 10 s)"; }
+        # once a minute: native.log / vbtd.log to the stick when they grew (a car switched off mid-drive keeps them)
+        if [ $((s % 60)) = 0 ]; then _lz=$(wc -c < "$NLOG" 2>/dev/null); [ "${_lz:-0}" != "$_lc" ] && { _lc=$_lz; ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"; }; fi
+      done
       teardown "hold ended after ${s}s"; mark "session ended" ) >/dev/null 2>&1 </dev/null &
     # before this short-lived process exits (and its AP owner record goes stale), wait for the hold
     # process to take over owners/aa so a concurrent CarPlay acquire/release never GCs the AA reference
