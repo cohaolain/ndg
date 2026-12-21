@@ -202,10 +202,71 @@ pub fn encode_artwork(buf_id: u8, data: &[u8]) -> Vec<u8> {
     b.finish()
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct NowPlayingSig {
+    persistent_id: Option<u64>,
+    title: Option<String>,
+    duration_ms: Option<u32>,
+    album: Option<String>,
+    artist: Option<String>,
+    album_artist: Option<String>,
+    genre: Option<String>,
+    artwork_ftid: Option<u8>,
+    status: Option<u8>,
+    app_name: Option<String>,
+    app_bundle_id: Option<String>,
+}
+
+impl NowPlayingSig {
+    /// Merge non-elapsed fields from `u` and return `true` iff visible metadata or playback state changed.
+    /// Dropping pure `elapsed_ms` ticks (2-3 Hz from iOS) avoids hammering LG's unsynchronized
+    /// `QString::operator=` inside `AppProjection` (`iAp2ConectionHandleEventNowPlayingUpdate` -> Signal 6).
+    fn apply(&mut self, u: &NowPlayingUpdate) -> bool {
+        let mut next = self.clone();
+        if let Some(mi) = &u.media_item_attributes {
+            if mi.persistent_id.is_some() || mi.title.is_some() {
+                next.persistent_id = mi.persistent_id;
+                next.title = mi.title.clone();
+                next.duration_ms = mi.duration_ms;
+                next.album = mi.album.clone();
+                next.artist = mi.artist.clone();
+                next.album_artist = mi.album_artist.clone();
+                next.genre = mi.genre.clone();
+                next.artwork_ftid = mi.artwork_ftid;
+            } else {
+                if mi.duration_ms.is_some() { next.duration_ms = mi.duration_ms; }
+                if mi.album.is_some() { next.album = mi.album.clone(); }
+                if mi.artist.is_some() { next.artist = mi.artist.clone(); }
+                if mi.album_artist.is_some() { next.album_artist = mi.album_artist.clone(); }
+                if mi.genre.is_some() { next.genre = mi.genre.clone(); }
+                if mi.artwork_ftid.is_some() { next.artwork_ftid = mi.artwork_ftid; }
+            }
+        }
+        if let Some(pb) = &u.playback_attributes {
+            if let Some(st) = pb.status {
+                next.status = Some(status_code(st));
+            }
+            if pb.app_name.is_some() {
+                next.app_name = pb.app_name.clone();
+            }
+            if pb.app_bundle_id.is_some() {
+                next.app_bundle_id = pb.app_bundle_id.clone();
+            }
+        }
+        if next == *self {
+            false
+        } else {
+            *self = next;
+            true
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Bridge {
     tx: Option<SyncSender<Vec<u8>>>,
     art_seq: Arc<Mutex<u8>>,
+    sig: Arc<Mutex<NowPlayingSig>>,
     drops: Arc<AtomicU64>,
 }
 
@@ -236,7 +297,17 @@ impl Bridge {
             log!("nowplaying: no FIFO at {fifo_path} - off");
             None
         };
-        Self { tx, art_seq: Arc::new(Mutex::new(0)), drops: Arc::new(AtomicU64::new(0)) }
+        Self {
+            tx,
+            art_seq: Arc::new(Mutex::new(0)),
+            sig: Arc::new(Mutex::new(NowPlayingSig::default())),
+            drops: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn reset(&self) {
+        let mut g = self.sig.lock().unwrap_or_else(|e| e.into_inner());
+        *g = NowPlayingSig::default();
     }
 
     fn enqueue(&self, txn: Vec<u8>) {
@@ -265,6 +336,12 @@ impl Bridge {
         let Ok(update) = NowPlayingUpdate::decode(frame) else {
             return;
         };
+        {
+            let mut sig = self.sig.lock().unwrap_or_else(|e| e.into_inner());
+            if !sig.apply(&update) {
+                return;
+            }
+        }
         if let Some(mi) = &update.media_item_attributes {
             if mi.title.is_some() || mi.artist.is_some() {
                 log!(
@@ -362,5 +439,72 @@ mod tests {
         assert!(b.drops.load(Ordering::Relaxed) > 0, "excess updates must be dropped when pipe is not drained");
 
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn deduplicates_elapsed_ms_ticks_and_forwards_real_changes() {
+        let mut sig = NowPlayingSig::default();
+        let track1 = NowPlayingUpdate {
+            media_item_attributes: Some(MediaItemAttributes {
+                persistent_id: Some(100),
+                title: Some("Track One".into()),
+                duration_ms: Some(218_000),
+                album: Some("Album One".into()),
+                artist: Some("Artist One".into()),
+                album_artist: None,
+                genre: None,
+                artwork_ftid: Some(1),
+            }),
+            playback_attributes: Some(PlaybackAttributes {
+                status: Some(PlaybackStatus::Playing),
+                elapsed_ms: Some(0),
+                app_name: Some("Apple Music".into()),
+                app_bundle_id: Some("com.apple.Music".into()),
+            }),
+        };
+        assert!(sig.apply(&track1), "initial track must be forwarded");
+
+        // 2-3 Hz pure elapsed_ms ticks must all be suppressed
+        for ms in [500, 1000, 1500, 2000, 45_000] {
+            let tick = NowPlayingUpdate {
+                media_item_attributes: None,
+                playback_attributes: Some(PlaybackAttributes {
+                    status: None,
+                    elapsed_ms: Some(ms),
+                    app_name: None,
+                    app_bundle_id: None,
+                }),
+            };
+            assert!(!sig.apply(&tick), "elapsed_ms-only tick ({ms} ms) must be dropped");
+        }
+
+        // Play -> Pause transition must be forwarded even with no MediaItemAttributes
+        let paused = NowPlayingUpdate {
+            media_item_attributes: None,
+            playback_attributes: Some(PlaybackAttributes {
+                status: Some(PlaybackStatus::Paused),
+                elapsed_ms: Some(46_000),
+                app_name: None,
+                app_bundle_id: None,
+            }),
+        };
+        assert!(sig.apply(&paused), "playback status change must be forwarded");
+        assert!(!sig.apply(&paused), "duplicate pause state must be suppressed");
+
+        // Track change must be forwarded
+        let track2 = NowPlayingUpdate {
+            media_item_attributes: Some(MediaItemAttributes {
+                persistent_id: Some(101),
+                title: Some("Track Two".into()),
+                duration_ms: Some(200_000),
+                album: None,
+                artist: Some("Artist Two".into()),
+                album_artist: None,
+                genre: None,
+                artwork_ftid: Some(2),
+            }),
+            playback_attributes: None,
+        };
+        assert!(sig.apply(&track2), "new track must be forwarded");
     }
 }

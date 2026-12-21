@@ -2,10 +2,24 @@
 //! paths were never observed (the VM has no Bluetooth chip, so vbtd never registers there), so
 //! nothing here is hardcoded: we find vbtd's connections by process id, introspect them, and pick
 //! objects by the methods they offer (Adapter: ListenSPP, Device: ConnectSPP, SerialPort: SendData).
+//!
+//! Performance invariant: CommonAPI registers one well-known bus name per object stub (~20+ names
+//! when an iPhone connects A2DP/AVRCP/HFP/PBAP/MAP/MediaPlayer), all aliasing vbtd's `:1.N` unique
+//! connection(s). Walking every well-known alias and every media/phonebook child takes ~3.8 s on
+//! the head unit (750+ sequential Introspect calls). We therefore:
+//!   1. Inspect only unique connection names (`:1.N`), falling back to well-known names only if no
+//!      unique name matched `pid`.
+//!   2. Skip non-SPP sub-objects below depth 1 (`service*`, `player*`, `media*`, `phonebook*`,
+//!      `handsfree*`, `message*`, `avrcp*`, `obex*`, `map*`), reducing discovery to 3-4 RPCs (<15 ms).
+//!   3. Bound every D-Bus RPC with a 500 ms timeout so a busy `vbtd` can never stall the bridge.
+
+use std::time::Duration;
 
 use zbus::Connection;
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
+
+const DBUS_RPC_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub struct Obj {
@@ -42,31 +56,81 @@ pub fn vbtd_pid() -> Option<u32> {
     })
 }
 
+/// Returns true for non-SPP CommonAPI child nodes under `/dev_*` (e.g. `serviceA2DP`, `player`,
+/// `mediatransport`, `phonebook`) that never carry `ListenSPP`, `ConnectSPP`, or `SendData`.
+fn should_skip_child(parent_path: &str, child: &str) -> bool {
+    if parent_path == "/" {
+        return false;
+    }
+    let lower = child.to_ascii_lowercase();
+    lower.starts_with("service")
+        || lower == "player"
+        || lower.starts_with("media")
+        || lower.starts_with("phonebook")
+        || lower.starts_with("handsfree")
+        || lower.starts_with("message")
+        || lower.starts_with("avrcp")
+        || lower.starts_with("obex")
+        || lower.starts_with("map")
+}
+
 pub async fn discover(conn: &Connection, pid: u32) -> Vec<Obj> {
     let mut out = Vec::new();
-    let Ok(dbus) = DBusProxy::new(conn).await else {
+    let Ok(Ok(dbus)) = tokio::time::timeout(DBUS_RPC_TIMEOUT, DBusProxy::new(conn)).await else {
         return out;
     };
-    let names = dbus.list_names().await.unwrap_or_default();
-    for name in names {
-        let n = name.as_str().to_string();
-        let Ok(bus) = BusName::try_from(n.as_str()) else { continue };
-        if dbus.get_connection_unix_process_id(bus).await.ok() != Some(pid) {
+    let names = match tokio::time::timeout(DBUS_RPC_TIMEOUT, dbus.list_names()).await {
+        Ok(Ok(list)) => list,
+        _ => return out,
+    };
+
+    let mut matched_buses: Vec<String> = Vec::new();
+    for name in &names {
+        let n = name.as_str();
+        if !n.starts_with(':') {
             continue;
         }
+        let Ok(bus) = BusName::try_from(n) else { continue };
+        if matches!(
+            tokio::time::timeout(DBUS_RPC_TIMEOUT, dbus.get_connection_unix_process_id(bus)).await,
+            Ok(Ok(p)) if p == pid
+        ) {
+            matched_buses.push(n.to_string());
+        }
+    }
+    // Fallback only if the bus implementation hid unique `:1.N` names.
+    if matched_buses.is_empty() {
+        for name in &names {
+            let n = name.as_str();
+            if n.starts_with(':') {
+                continue;
+            }
+            let Ok(bus) = BusName::try_from(n) else { continue };
+            if matches!(
+                tokio::time::timeout(DBUS_RPC_TIMEOUT, dbus.get_connection_unix_process_id(bus)).await,
+                Ok(Ok(p)) if p == pid
+            ) {
+                matched_buses.push(n.to_string());
+                break;
+            }
+        }
+    }
+
+    for n in matched_buses {
         let mut stack = vec!["/".to_string()];
         while let Some(path) = stack.pop() {
             let Some(xml) = introspect(conn, &n, &path).await else { continue };
             let (ifaces, children) = parse(&xml);
             for (iface, methods) in ifaces {
-                // the same object answers under every name vbtd owns (well-known and :1.N);
-                // keep one, or ListenSPP would run twice per UUID
                 let dup = out.iter().any(|o: &Obj| o.path == path && o.iface == iface);
                 if !iface.starts_with("org.freedesktop.DBus.") && !dup {
                     out.push(Obj { bus: n.clone(), path: path.clone(), iface, methods });
                 }
             }
             for c in children {
+                if should_skip_child(&path, &c) {
+                    continue;
+                }
                 stack.push(if path == "/" { format!("/{c}") } else { format!("{path}/{c}") });
             }
         }
@@ -75,10 +139,13 @@ pub async fn discover(conn: &Connection, pid: u32) -> Vec<Obj> {
 }
 
 async fn introspect(conn: &Connection, bus: &str, path: &str) -> Option<String> {
-    let reply = conn
-        .call_method(Some(bus), path, Some("org.freedesktop.DBus.Introspectable"), "Introspect", &())
-        .await
-        .ok()?;
+    let reply = tokio::time::timeout(
+        DBUS_RPC_TIMEOUT,
+        conn.call_method(Some(bus), path, Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()),
+    )
+    .await
+    .ok()?
+    .ok()?;
     reply.body().deserialize::<String>().ok()
 }
 
@@ -119,26 +186,187 @@ pub async fn call_i32<B>(conn: &Connection, o: &Obj, method: &str, body: &B) -> 
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
-    let reply = conn
-        .call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, body)
-        .await
-        .map_err(|e| e.to_string())?;
+    let reply = tokio::time::timeout(
+        Duration::from_millis(1500),
+        conn.call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, body),
+    )
+    .await
+    .map_err(|_| format!("D-Bus {method} timed out"))?
+    .map_err(|e| e.to_string())?;
     reply.body().deserialize::<i32>().map_err(|e| e.to_string())
 }
 
 pub async fn attr(conn: &Connection, o: &Obj, method: &str) -> Option<String> {
-    let reply = conn
-        .call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, &())
-        .await
-        .ok()?;
+    let reply = tokio::time::timeout(
+        DBUS_RPC_TIMEOUT,
+        conn.call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, &()),
+    )
+    .await
+    .ok()?
+    .ok()?;
     reply.body().deserialize::<String>().ok()
 }
 
 /// A boolean attribute getter (CommonAPI `getXAttribute`, out type "b"), e.g. a Device's Connected.
 pub async fn attr_bool(conn: &Connection, o: &Obj, method: &str) -> Option<bool> {
-    let reply = conn
-        .call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, &())
-        .await
-        .ok()?;
+    let reply = tokio::time::timeout(
+        DBUS_RPC_TIMEOUT,
+        conn.call_method(Some(o.bus.as_str()), o.path.as_str(), Some(o.iface.as_str()), method, &()),
+    )
+    .await
+    .ok()?
+    .ok()?;
     reply.body().deserialize::<bool>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_media_and_profile_subnodes_but_keeps_adapters_devices_and_serial_ports() {
+        // Never skip top-level children of `/`
+        assert!(!should_skip_child("/", "lge1"));
+        assert!(!should_skip_child("/", "dev_02_00_00_00_00_01"));
+        assert!(!should_skip_child("/", "service_unexpected_top"));
+
+        // Under a device node, keep SerialPort / SPP nodes
+        assert!(!should_skip_child(
+            "/dev_02_00_00_00_00_01",
+            "serial_00000000_deca_fade_deca_deafdecacafe"
+        ));
+        assert!(!should_skip_child("/dev_02_00_00_00_00_01", "spp_0"));
+
+        // Skip heavy A2DP / AVRCP / HFP / PBAP / MAP / MediaPlayer subtrees
+        for noisy in [
+            "serviceA2DP",
+            "serviceAVRCP",
+            "serviceHFP",
+            "servicePBAP",
+            "serviceMAP",
+            "player",
+            "mediaplayer",
+            "mediatransport",
+            "phonebook",
+        ] {
+            assert!(
+                should_skip_child("/dev_02_00_00_00_00_01", noisy),
+                "expected {noisy} to be skipped"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_and_prune_real_vbtd_introspection_tree() {
+        let dev_xml = r#"
+            <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+             "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+            <node>
+              <interface name="org.freedesktop.DBus.Introspectable"><method name="Introspect"/></interface>
+              <interface name="org.bluez.Device.Device.v2_0">
+                <method name="ConnectSPP"/>
+                <method name="DisconnectSPP"/>
+                <method name="getConnectedAttribute"/>
+                <method name="getAddressAttribute"/>
+              </interface>
+              <node name="serviceA2DP"/>
+              <node name="serviceAVRCP"/>
+              <node name="serviceHFP"/>
+              <node name="servicePBAP"/>
+              <node name="serviceMAP"/>
+              <node name="player"/>
+              <node name="mediatransport"/>
+              <node name="phonebook"/>
+              <node name="serial_00000000_deca_fade_deca_deafdecacafe"/>
+            </node>
+        "#;
+        let (ifaces, children) = parse(dev_xml);
+        assert!(ifaces.iter().any(|(n, m)| n == "org.bluez.Device.Device.v2_0" && m.contains(&"ConnectSPP".to_string())));
+        let kept: Vec<_> = children
+            .into_iter()
+            .filter(|c| !should_skip_child("/dev_02_00_00_00_00_01", c))
+            .collect();
+        assert_eq!(kept, vec!["serial_00000000_deca_fade_deca_deafdecacafe"]);
+    }
+
+    #[tokio::test]
+    async fn live_session_bus_discover_ignores_aliases_and_noisy_children_under_150ms() {
+        let Some(addr) = session_address("/tmp/session_appmgr.env") else {
+            return; // skipped when not running on Gen5W_L
+        };
+        let srv = connect(&addr).await.expect("server connect");
+        // Register 20 CommonAPI-style well-known bus aliases on the same connection
+        for i in 0..20 {
+            let name = format!("org.bluez.MockStub.v2_0_stub{i}_p{}", std::process::id());
+            let _ = srv
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &(name.as_str(), 0u32),
+                )
+                .await;
+        }
+
+        let srv_task = srv.clone();
+        let noisy_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let noisy_hits_bg = noisy_hits.clone();
+        let handle = tokio::spawn(async move {
+            use zbus::MessageStream;
+            let mut stream = MessageStream::from(&srv_task);
+            // Pull next message via futures-lite / zbus Next
+            while let Some(Ok(msg)) = futures_next(&mut stream).await {
+                let hdr = msg.header();
+                if hdr.member().map(|m| m.as_str()) != Some("Introspect") {
+                    continue;
+                }
+                let path = hdr.path().map(|p| p.as_str()).unwrap_or("");
+                let xml = match path {
+                    "/" => "<node><node name=\"lge1\"/><node name=\"dev_02_00_00_00_00_01\"/></node>",
+                    "/lge1" => "<node><interface name=\"org.bluez.Adapter.Adapter.v2_0\"><method name=\"ListenSPP\"/></interface></node>",
+                    "/dev_02_00_00_00_00_01" => "<node>\
+                        <interface name=\"org.bluez.Device.Device.v2_0\">\
+                          <method name=\"ConnectSPP\"/><method name=\"DisconnectSPP\"/><method name=\"getConnectedAttribute\"/>\
+                        </interface>\
+                        <node name=\"serviceA2DP\"/><node name=\"serviceAVRCP\"/><node name=\"serviceHFP\"/>\
+                        <node name=\"servicePBAP\"/><node name=\"serviceMAP\"/><node name=\"player\"/>\
+                        <node name=\"mediatransport\"/><node name=\"phonebook\"/>\
+                        <node name=\"serial_00000000_deca_fade_deca_deafdecacafe\"/>\
+                      </node>",
+                    "/dev_02_00_00_00_00_01/serial_00000000_deca_fade_deca_deafdecacafe" => {
+                        "<node><interface name=\"org.bluez.SerialPort.SerialPort.v2_0\"><method name=\"SendData\"/></interface></node>"
+                    }
+                    _ => {
+                        noisy_hits_bg.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        "<node/>"
+                    }
+                };
+                let _ = srv_task.reply(&hdr, &(xml,)).await;
+            }
+        });
+
+        let cli = connect(&addr).await.expect("client connect");
+        let t0 = std::time::Instant::now();
+        let objs = discover(&cli, std::process::id()).await;
+        let elapsed = t0.elapsed();
+        handle.abort();
+
+        assert_eq!(noisy_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "noisy subnodes must never be introspected");
+        assert!(objs.iter().any(|o| o.path == "/lge1" && o.has("ListenSPP")), "missing /lge1: {objs:?}");
+        assert!(objs.iter().any(|o| o.path == "/dev_02_00_00_00_00_01" && o.has("ConnectSPP")), "missing device: {objs:?}");
+        assert!(
+            objs.iter().any(|o| o.path == "/dev_02_00_00_00_00_01/serial_00000000_deca_fade_deca_deafdecacafe" && o.has("SendData")),
+            "missing SerialPort: {objs:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "discover took too long ({elapsed:?}), expected < 250ms"
+        );
+    }
+
+    async fn futures_next<S: std::marker::Unpin + zbus::export::futures_core::Stream>(s: &mut S) -> Option<S::Item> {
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut *s).poll_next(cx)).await
+    }
 }

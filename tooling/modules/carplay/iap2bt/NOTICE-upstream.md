@@ -19,6 +19,27 @@ Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)
   2D profile, walk-away reconnect, the c55119b boot-race / bounded ConnectSPP retries / stale-session
   hardening, the AppProjection-restart tunnel notice in `cpaac.c`, and the 32c17d7 phone-switcher trigger.
 
+### Ported later from addioCable (2026-12-21)
+
+Hand-ported into `main.rs`, `vbtd.rs` and `nowplaying.rs` (nothing else from these commits):
+
+- `f8d2758`: NowPlaying dedupe (elapsed-only `0x5001` ticks no longer re-sent to AppProjection, whose
+  NowPlaying handler can double-free on long drives); car-side `ConnectSPP` gated on the AirPlay receiver
+  being ready; wlan0 MAC as the receiver `deviceID` fallback; `DisconnectSPP(uuid)` of a stale SerialPort
+  before `ConnectSPP` and on `Ok(6)` (already connected). Not ported: its HUD/cluster, hudshim and
+  flight-recorder parts, and the switcher's Wi-Fi tunnel teardown.
+- `177770e`: bounded D-Bus calls and a pruned vbtd discovery (no walk of every well-known alias and media /
+  phonebook sub-object), D-Bus / receiver polling only while idle, a biased main loop, stalled BT sessions
+  closed (45 s before CarPlayStartSession, 60 s after), stale SPP FIFO records purged before a new
+  `ConnectSPP`, the stale-SerialPort teardown done synchronously before the next `ConnectSPP` (not when the
+  session ends), retries capped at 4. Not ported: its non-Linux build guards and `hud.rs` changes.
+
+NDG differences in the port: the shim is optional here, so `cpaac.pk` is only required, and the wlan0 MAC
+only used, while the framework bind is in place and `cpaac.off` is not set; the receiver's listen state is
+read from `/proc/net/tcp{,6}` (TCP connect only as a fallback) instead of connecting to it every few seconds;
+and the receiver gate gives up after 60 s of not-ready in a row, so a receiver it cannot see never blocks
+CarPlay for good.
+
 ## NDG changes (2026-12, rebuilt 2026-12-17 after the source was lost)
 
 1. **No raw UART output.** `hud.rs` decodes and logs the phone's route guidance only. Its micom UART writer
