@@ -21,6 +21,7 @@ mod mdns;
 mod mfi;
 mod navrec;
 mod nowplaying;
+mod phones;
 mod receiver;
 mod sniff;
 mod tunnel;
@@ -812,6 +813,7 @@ async fn run(c: conf::Conf) {
     bt_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut bt_poll_slow = false;
     let mut bt_polls = 0u32;
+    let mut phone_list = phones::PhoneList::new(&c.phones_file);
     if let Some(n) = c.connect_after_bt {
         log!("car-side ConnectSPP {n} s after the phone's Bluetooth connects unless it opens iAP2 first ({} device object(s))",
              bt_devs.len());
@@ -1201,7 +1203,7 @@ async fn run(c: conf::Conf) {
                 log!("ready for a new connection");
             }
             Some(target_addr) = switch_rx.recv() => {
-                log!("switch: UI requested wireless CarPlay on {target_addr}");
+                log!("switch: the hub asked for wireless CarPlay on another paired phone");
                 if let Some(pid) = vbtd::vbtd_pid() {
                     let mut matched = None;
                     for d in vbtd::discover(&conn, pid).await.into_iter().filter(|o| o.has("ConnectSPP")) {
@@ -1224,7 +1226,7 @@ async fn run(c: conf::Conf) {
                         state("ui_switch");
                         let _ = connect_spp_clean(&conn, &d, &c.phone_uuid, &mut rec_rx, &chan_tx, &mut known_ports).await;
                     } else {
-                        log!("switch: no paired vbtd device matched {target_addr}");
+                        log!("switch: no paired vbtd device has that address");
                     }
                 } else {
                     log!("switch: vbtd not running");
@@ -1282,6 +1284,18 @@ async fn run(c: conf::Conf) {
                 let mut states = Vec::with_capacity(bt_devs.len());
                 for d in &bt_devs {
                     states.push((d, vbtd::attr_bool(&conn, d, "getConnectedAttribute").await));
+                }
+                if phone_list.enabled() {
+                    if phone_list.needs_names(&bt_devs) {
+                        let mut named = Vec::with_capacity(bt_devs.len());
+                        for d in &bt_devs {
+                            named.push((d.path.clone(),
+                                        vbtd::attr(&conn, d, "getAddressAttribute").await.unwrap_or_default(),
+                                        vbtd::attr(&conn, d, "getNameAttribute").await.unwrap_or_default()));
+                        }
+                        phone_list.set_names(named);
+                    }
+                    phone_list.update(states.iter().map(|(d, s)| (d.path.as_str(), s.unwrap_or(false))));
                 }
                 let now = Instant::now();
                 if let Some((fire_at, d)) = bt_watch.observe(now, bt_idle, sid, tun_n, &states) {
@@ -1539,6 +1553,19 @@ async fn main() {
             Ok((rc, reply)) => println!("wlcmd {iface} '{cmd}' -> rc={rc} reply='{reply}'"),
             Err(e) => {
                 println!("wlcmd {iface} '{cmd}' -> FAILED: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "switch" {
+        // NDG hub (carplay/switch.sh): hand a paired phone's address to the running bridge's trigger
+        let addr = args.get(2).map(String::as_str).unwrap_or("");
+        let port: u16 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(7099);
+        match phones::send_switch(addr, port) {
+            Ok(r) => println!("switch -> {r}"),
+            Err(e) => {
+                println!("switch: FAILED: {e}");
                 std::process::exit(1);
             }
         }

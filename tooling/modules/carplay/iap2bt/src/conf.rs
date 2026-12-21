@@ -57,6 +57,9 @@ pub struct Conf {
     pub nav_record: String,
     /// NDG: 127.0.0.1 port for the phone switcher trigger (GET /switch?addr=<MAC>); 0 = off (default)
     pub switch_port: u16,
+    /// NDG: paired-phone list for the hub's phone switcher (phones.rs): `<file>` = "MAC\tname\tconnected" lines (root,
+    /// 0600), `<file>.ui` = "row\tname\tconnected" without addresses (0644, read by the hub page). Empty = off (default)
+    pub phones_file: String,
     /// Apple Maps EV routing (ev.rs): plugs in the identification + battery status; `ev=0` = off
     pub ev: bool,
     /// a fixed battery charge in % and range in km for the phone, instead of the car's own
@@ -144,6 +147,7 @@ impl Conf {
             hud_own: get("hud_own", ""),
             nav_record: get("nav_record", ""),
             switch_port: get("switch_port", "0").parse().map_err(|_| "bad switch_port")?,
+            phones_file: get("phones_file", ""),
             ev: get("ev", "1") != "0",
             ev_soc: match get("ev_soc", "").trim() {
                 "" => None,
