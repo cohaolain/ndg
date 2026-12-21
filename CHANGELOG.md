@@ -17,6 +17,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
+- **ERIS launcher:** legacy-updater cars (e.g. Ioniq 5) can now start NDG with [ERIS](https://gitlab.com/lu.cy/eris),
+  SINON's sister project — just unzip onto the stick, same as SINON
 - **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection, one app restart for CarPlay + AA
   add-ons; CarPlay long-drive crash fixed (from **LocalPaperAI**'s addioCable)
 - **CarPlay phone switcher** on the CarPlay page; **cluster distances in miles** on E-GMP (**thewillwilson**) - both untested
@@ -25,6 +27,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### New
 
+- **ERIS launcher support (legacy-updater `S5W_L` cars, untested on a car by us):** ERIS is SINON's sister project by the
+  same author; its runtime runs `payload.sh` from the stick root as root at boot and on every (re)mount, so NDG runs on it
+  exactly as under SINON with no extra files or build step. payload.sh now detects it (service / binary at
+  `/etc/systemd/system/eris.service`, `/app/share/eris/eris`) and records `launcher: eris`; SCOURGE and usb2root are
+  documented as older alternatives for the same cars (usb2root is the exploit ERIS builds on). Which jailbreak a unit
+  needs follows its updater path (revised → SINON, legacy → ERIS) per the [Gen5W Quick Check](https://gen5w-check.jailbreak.guide/).
 - **Cluster turn-by-turn in miles / yards on E-GMP (3D-High) cars:** when the phone's navigation shows imperial units,
   the far-turn distance and the destination distance go to the cluster in miles with a decimal (yards below about
   0.2 mi), using the unit encoding **thewillwilson** decoded from an IONIQ 5's own navigation in LocalPaperAI's

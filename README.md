@@ -15,11 +15,13 @@ on head-unit software **`260128`**.
 - **Use at your own risk.** This modifies your own car's infotainment unit. It is not affiliated with Hyundai, Kia or LG.
 
 ## Quick start
-1. **Jailbreak first.** NDG needs a launcher that runs it from a USB stick: SINON (UNECE units such as the Inster),
-   SCOURGE or usb2root (older non-UNECE units). See [launchers](#getting-ndg-started-launchers).
+1. **Jailbreak first.** NDG needs a launcher that runs it from a USB stick: SINON (revised-updater units such as the
+   Inster) or ERIS (legacy-updater units such as the Ioniq 5); SCOURGE and usb2root are older alternatives for
+   legacy-updater units. Check yours with the [Gen5W Quick Check](https://gen5w-check.jailbreak.guide/).
+   See [launchers](#getting-ndg-started-launchers).
 2. **Download** `NDG-<version>.zip` from the [latest release](https://github.com/cohaolain/ndg/releases/latest) (Kia Ceed: `NDG-Ceed-<version>.zip`).
-3. **Unzip** its contents into the root of a FAT32 USB stick, so `payload.sh` sits in the root. For usb2root, also build
-   its `VarUpgrade` as described [below](#usb2root-non-unece-units-eg-ioniq-5-260128--untested-with-ndg).
+3. **Unzip** its contents into the root of a FAT32 USB stick, so `payload.sh` sits in the root. SINON and ERIS run it
+   from there as-is; for usb2root, also build its `VarUpgrade` as described [below](#usb2root-older-legacy-updater-alternative--untested-with-ndg).
 4. **Plug it in** with the car on, open **Settings** and tap the green **NDG ▶** tile.
 5. **Remove:** switch the car off and on without the stick. Nothing NDG did survives that.
 
@@ -31,7 +33,7 @@ What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - [Features and car support](#features-and-car-support)
 - [What is on by default, and the developer tools](#what-is-on-by-default-and-the-developer-tools)
 - [Requirements and firmware](#requirements-and-firmware)
-- [Getting NDG started: launchers](#getting-ndg-started-launchers) (SINON, SCOURGE, usb2root; other mods on the car)
+- [Getting NDG started: launchers](#getting-ndg-started-launchers) (SINON, ERIS, SCOURGE, usb2root; other mods on the car)
 - [Install, use, remove](#install-use-remove)
 - [Other Gen5W cars](#other-gen5w-cars)
 - [How it works without shipping vendor files](#how-it-works-without-shipping-vendor-files)
@@ -158,20 +160,27 @@ example, names of your own tools) go in `ndg-private.conf` as `TELEMETRY_MARKERS
 
 ## Requirements and firmware
 - A Gen5W `S5W_L` head unit on software **`260128`** (Settings › General › Software information shows
-  `…S5W_L.001.001.260128`). This is the version NDG is built and tested against, and the one the launchers below need:
-  - **Don't install the November 2026 update (`260820`)** if you are on 260128: it closes SINON's install path, and NDG's
-    in-process patches (Android Auto, EV model, turn-by-turn) are pinned to 260128's binaries. On another version they
-    check their landmarks and switch themselves off; the rest of NDG is unaffected.
+  `…S5W_L.001.001.260128`). This is the version NDG is built and tested against:
+  - **If you are on 260128 and jailbreak with SINON, don't install the November 2026 update (`260820`):** it closes
+    SINON's install path. (ERIS targets the legacy updater instead and reports working on 260820 in a VM; its own
+    compatibility list is the reference.) Either way, NDG's in-process patches (Android Auto, EV model, turn-by-turn)
+    are pinned to 260128's binaries: on another version they check their landmarks and switch themselves off, and the
+    rest of NDG is unaffected.
 - **Root, via one of the launchers below.** NDG itself does not root the car: it is started by a jailbreak that runs a
   script from the USB stick as root.
 - A USB stick (FAT32 or exFAT).
 
 ## Getting NDG started: launchers
-NDG's entry point is `payload.sh` in the stick root. Which jailbreak you can use depends on your head unit's update path:
-UNECE units (most cars homologated from 2024: Inster, Ioniq 6, Niro 25MY, …) use SINON; older non-UNECE units (Ioniq 5,
-EV6, …) use SCOURGE or usb2root. Check yours with the [Gen5W Quick Check](https://gen5w-check.jailbreak.guide/).
-Each jailbreak is a separate project with its own risks and instructions; follow theirs, and use the steps below only for
-the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/session.log`).
+NDG's entry point is `payload.sh` in the stick root. Which jailbreak you can use depends on your head unit's update path,
+which the [Gen5W Quick Check](https://gen5w-check.jailbreak.guide/) reports from your software version:
+- **Revised updater** (most cars homologated from 2024 under UNECE: Inster, Ioniq 6, Niro 25MY, …) → **SINON**.
+- **Legacy updater** (older units: Ioniq 5, EV6, …) → **ERIS** (recommended). **SCOURGE** and **usb2root** are older
+  alternatives for the same cars — usb2root is in fact the exploit ERIS is built on.
+
+SINON and ERIS are sister projects by the same author and both run `payload.sh` straight from the stick root, so NDG is
+set up for them the same way (just unzip onto the stick). SCOURGE and usb2root hand off differently and need the extra
+step noted in their sections. Each jailbreak is a separate project with its own risks and instructions; follow theirs, and
+use the steps below only for the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/session.log`).
 
 ### Download NDG
 
@@ -182,12 +191,13 @@ the NDG part. NDG records which one started it (`launcher:` in `logs/<time>/sess
   [Actions](https://github.com/cohaolain/ndg/actions/workflows/build.yml). These are for testers: untested on a car,
   they need a GitHub sign-in and expire after a while.
 
-For SINON and SCOURGE, extract the zip's contents into the USB stick's root, preserving the folder layout. SINON runs
-`payload.sh`; SCOURGE also uses the included root-level `run_stuff.sh`. For usb2root, the zip supplies the
-`launchers/usb2root-payload.sh` helper, but you must paste its `ndg_start()` body into usb2root's `poc.sh` and build its
-`VarUpgrade`; see the instructions below.
+For SINON, ERIS and SCOURGE, extract the zip's contents into the USB stick's root, preserving the folder layout. SINON
+and ERIS run `payload.sh` directly; SCOURGE uses the included root-level `run_stuff.sh`, which starts `payload.sh`. For
+usb2root, the zip supplies the `launchers/usb2root-payload.sh` helper, but you must paste its `ndg_start()` body into
+usb2root's `poc.sh` and build its `VarUpgrade`; see the instructions below. (Keeping `run_stuff.sh` and
+`launchers/usb2root-payload.sh` on the stick is harmless under SINON or ERIS — neither launcher looks at them.)
 
-### SINON (UNECE units) · tested
+### SINON (revised-updater units, e.g. Inster) · tested
 [SINON](https://gitlab.com/lu.cy/sinon) on an Inster (EU, 260128) is the only combination tested on a car.
 1. Install SINON on the head unit by following the [SINON wiki](https://gitlab.com/lu.cy/sinon/-/wikis/home).
 2. Download the [latest release](https://github.com/cohaolain/ndg/releases/latest) zip as described above, then unzip its contents into the root of the stick SINON runs from (so `payload.sh` sits in the root).
@@ -195,9 +205,20 @@ For SINON and SCOURGE, extract the zip's contents into the USB stick's root, pre
 4. Optional: NDG Settings › Tweaks can hide the SINON row in Software information (the one persistent change; the
    original is saved on the stick, and "show it again" puts it back).
 
-### SCOURGE (non-UNECE units, e.g. Ioniq 5 260128) · untested with NDG
-[SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE) is validated by its authors on the Ioniq 5 (260128). The first root
-needs a Raspberry Pi in USB-gadget mode; see its README.
+### ERIS (legacy-updater units, e.g. Ioniq 5) · untested with NDG
+[ERIS](https://gitlab.com/lu.cy/eris) is SINON's sister project for legacy-updater `S5W_L` cars (by the same author).
+Like SINON it installs a payload runner that executes `payload.sh` from the stick root as root, so NDG runs on it exactly
+as it does under SINON — no extra files or build step. We have not yet run this combination on a car. ERIS reports being
+confirmed on a 2024 Ioniq 5 (EU, 260128) and in a VM on 260820; its own compatibility list is the reference.
+1. Install ERIS on the head unit by following the [ERIS wiki](https://gitlab.com/lu.cy/eris/-/wikis/home). (Its builder
+   encrypts the installer into a `VarUpgrade` using a key you supply; that step is ERIS's own, not NDG's.)
+2. Download the [latest release](https://github.com/cohaolain/ndg/releases/latest) zip as described above, then unzip its contents into the root of the stick (so `payload.sh` sits in the root).
+3. Plug it in with the car on, or leave it in: ERIS runs `payload.sh` at boot and whenever the stick is (re)mounted.
+   ERIS writes its own `ERIS.log` to the stick root; NDG writes nothing persistent.
+
+### SCOURGE (older legacy-updater alternative) · untested with NDG
+An older route for legacy-updater cars; ERIS above is the recommended one. [SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE)
+is validated by its authors on the Ioniq 5 (260128). The first root needs a Raspberry Pi in USB-gadget mode; see its README.
 1. Root the car with SCOURGE as its README describes.
 2. Download the [latest release](https://github.com/cohaolain/ndg/releases/latest) zip as described above, and unzip its contents into the stick root. It contains `run_stuff.sh`, the file SCOURGE runs, which starts
    `payload.sh`.
@@ -205,9 +226,10 @@ needs a Raspberry Pi in USB-gadget mode; see its README.
    stick before the car has mounted it, NDG starts as soon as the car mounts it, so the start-up notice may already be up.
 4. If you use SCOURGE's own disclaimer auto-accept or Wi-Fi/SSH packages, leave NDG's start-up confirm and SSH off.
 
-### usb2root (non-UNECE units, e.g. Ioniq 5 260128) · untested with NDG
+### usb2root (older legacy-updater alternative) · untested with NDG
+An older route for legacy-updater cars; ERIS above is the recommended one (and is built on usb2root's exploit).
 [usb2root](https://github.com/CloudPapi/gen5w-s5w_l-usb2root) runs a script you build into a `VarUpgrade` file when the
-stick is plugged in. Its author tested it on an Ioniq 5 (260128); its update path does not exist on UNECE units.
+stick is plugged in. Its author tested it on an Ioniq 5 (260128); its update path does not exist on revised-updater units.
 1. Download the [latest release](https://github.com/cohaolain/ndg/releases/latest) zip as described above. Copy the body of `ndg_start()` from `launchers/usb2root-payload.sh` in the downloaded archive into the
    `payload()` function of usb2root's `poc.sh`, and build `VarUpgrade` with usb2root's `encrypt_ter.py`.
 2. Put `VarUpgrade` in the root of the NDG stick, next to `payload.sh`.
@@ -322,6 +344,7 @@ not endorsements or claims of affiliation.
 ### Launchers and related tools
 
 - [SINON](https://gitlab.com/lu.cy/sinon) — launcher and payload ideas (lu.cy).
+- [ERIS](https://gitlab.com/lu.cy/eris) — legacy-updater launcher, SINON's sister project; runs `payload.sh` directly (lu.cy).
 - [SCOURGE](https://github.com/nickles-lee/hkg_SCOURGE) — launcher and platform tooling (nickles-lee).
 - [usb2root](https://github.com/CloudPapi/gen5w-s5w_l-usb2root) — USB workflow reference (CloudPapi).
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# NDG plug-in session (payload.sh): run by SINON from the USB stick at start-up / plug-in.
+# NDG plug-in session (payload.sh): run by SINON (or ERIS) from the USB stick root at start-up / plug-in.
 # NON-PERSISTENT: everything is /tmp, RAM, bind mounts or the USB stick. Nothing in /rw_data; nothing survives a reboot.
 # The USB stick is the KILL-SWITCH: unplug it and the watchdog tears everything down.
 # MODULAR (tooling/modules/MODULES.conf): every module-specific part sits between "# >>> mod:NAME" and "# <<< mod:NAME";
@@ -122,7 +122,7 @@ echo "$TS" > /tmp/.ndg_session_ts
 stamp(){ echo "@ $(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >>"$L"; }
 if [ "${NDG_RT:-0}" = 1 ]; then stamp "payload continues from RAM ($CODE)"
 else
-stamp "payload start (launcher: ${NDG_LAUNCHER:-sinon?})"   # SCOURGE/usb2root set NDG_LAUNCHER; SINON does not (full detection later, line ~332)
+stamp "payload start (launcher: ${NDG_LAUNCHER:-sinon/eris?})"   # SCOURGE/usb2root set NDG_LAUNCHER; SINON and ERIS run payload.sh directly and do not (detected by footprint later, line ~438)
 ( while :; do sleep 5; sync 2>/dev/null; done ) & SYNCPID=$!   # flush USB every 5s so a pulled stick loses <=5s of output
 # a new plug: the stick is back (logging on again); where modules find the stick and how to tell it is still there
 rm -f /tmp/.ndg_nousb; echo "$HERE" > /tmp/.ndg_stick_dir; echo "$STICK_MNT" > /tmp/.ndg_stick_mnt
@@ -432,12 +432,15 @@ else case "$_pcb" in 11|12) WIFI_HW=0; _wsrc="pcb_version $_pcb";; esac
   [ "$WIFI_HW" = -1 ] && [ -d /sys/class/net/wlan0 ] && { WIFI_HW=1; _wsrc="wlan0"; }
   [ "$WIFI_HW" = -1 ] && case "$_vbtd$_hcd" in *vbtd-63*|*BCM2070*) WIFI_HW=0; _wsrc="BT-only chip ($_hcd, $_vbtd)";; *vbtd-51*|*BCM4349*) WIFI_HW=1; _wsrc="Wi-Fi/BT combo firmware ($_hcd) but no wlan0 yet";; esac; fi
 # JAILBREAK: SINON installs /etc/systemd/system/sinon.service + /app/share/sinon/sinon (its own installer); the
-# sinon-entry tweak (its row in Software information) only means something there. Our run_stuff.sh (SCOURGE) and the usb2root
-# launcher set NDG_LAUNCHER; else SINON if installed, else unknown.
+# sinon-entry tweak (its row in Software information) only means something there. ERIS (SINON's legacy-updater sister)
+# installs /etc/systemd/system/eris.service + /app/share/eris/eris and also runs payload.sh from the stick root directly.
+# Neither SINON nor ERIS sets NDG_LAUNCHER, so they are detected by that footprint; our run_stuff.sh (SCOURGE) and the
+# usb2root launcher do set NDG_LAUNCHER. Order: NDG_LAUNCHER if set; else ERIS; else SINON; else unknown.
 SINON_HW=0; { [ -f /etc/systemd/system/sinon.service ] || [ -f /app/share/sinon/sinon ]; } && SINON_HW=1
-LAUNCHER=${NDG_LAUNCHER:-}; [ -n "$LAUNCHER" ] || { [ "$SINON_HW" = 1 ] && LAUNCHER=sinon || LAUNCHER=unknown; }
-printf 'CARTYPE=%s\nOPTCANDB=%s\nECO=%s\nCARSRC=%s\nINSTER=%s\nPVV=%s\nGUI=%s\nFW=%s\nWIFI_HW=%s\nPCB=%s\nBTCHIP=%s\nSINON=%s\nLAUNCHER=%s\n' "$_ct" "$_cdb" "$_eco" "${_csrc:-none} cartype:$_ctsrc" "$INSTER" "$_pvv" "$_gui" "$_fw" "$WIFI_HW" "$_pcb" "${_hcd%%_*}" "$SINON_HW" "$LAUNCHER" > /tmp/.ndg_car.conf
-echo "launcher: $LAUNCHER (SINON installed: $SINON_HW)" >>"$L"
+ERIS_HW=0;  { [ -f /etc/systemd/system/eris.service ]  || [ -f /app/share/eris/eris ];   } && ERIS_HW=1
+LAUNCHER=${NDG_LAUNCHER:-}; [ -n "$LAUNCHER" ] || { [ "$ERIS_HW" = 1 ] && LAUNCHER=eris || { [ "$SINON_HW" = 1 ] && LAUNCHER=sinon || LAUNCHER=unknown; }; }
+printf 'CARTYPE=%s\nOPTCANDB=%s\nECO=%s\nCARSRC=%s\nINSTER=%s\nPVV=%s\nGUI=%s\nFW=%s\nWIFI_HW=%s\nPCB=%s\nBTCHIP=%s\nSINON=%s\nERIS=%s\nLAUNCHER=%s\n' "$_ct" "$_cdb" "$_eco" "${_csrc:-none} cartype:$_ctsrc" "$INSTER" "$_pvv" "$_gui" "$_fw" "$WIFI_HW" "$_pcb" "${_hcd%%_*}" "$SINON_HW" "$ERIS_HW" "$LAUNCHER" > /tmp/.ndg_car.conf
+echo "launcher: $LAUNCHER (SINON=$SINON_HW ERIS=$ERIS_HW)" >>"$L"
 echo "car: type=${_ct:-?} ($_ctsrc) pvv=${_pvv:-?} gui=${_gui:-?} fw=${_fw:-?} optCanDB=${_cdb:-?} (${_csrc:-not found}) eco=${_eco:-?} inster=$INSTER -> /tmp/.ndg_car.conf" >>"$L"
 echo "wi-fi: WIFI_HW=$WIFI_HW ($_wsrc) pcb_version=${_pcb:-?} bt=${_hcd:-?} vbtd=${_vbtd:-?} pci14e4:43ef=$_wpci" >>"$L"
 # Support tiers (ndg-support.conf, generated from MODULES.conf `support =` lines): tested / expected / untested / locked
