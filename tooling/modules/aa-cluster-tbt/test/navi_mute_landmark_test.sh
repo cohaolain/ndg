@@ -63,15 +63,18 @@ sed -i 's/^static long go(/static inline __attribute__((always_inline)) long go(
 gcc $CF -fPIE -pie -rdynamic -Wl,-z,lazy -o "$T/bin/AppNavi" "$T/navi.c" -L"$T" -l:libQt5DBus.so.5 -ldl -Wl,-rpath,"$T"
 SITES=$(objdump -d --no-show-raw-insn "$T/bin/AppNavi" | awk '/>:$/{fn=$2} /call.*S5_S5_S5_S5_S5_S5_S5_@plt/ && fn ~ /CNaviCanComm/ {sub(":","",$1); print "0x"$1}')
 set -- $SITES; [ $# = 2 ] || { echo "  FAIL: expected 2 sites in the senders, got: $SITES"; exit 1; }
+# the entry is gated on the build-id too: the fake's own (readelf -n), or BID=<40 hex> for a wrong one
+FAKE_BID=$(readelf -n "$T/bin/AppNavi" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p'); [ ${#FAKE_BID} = 40 ] || { echo "  FAIL: fake AppNavi has no 20-byte build-id"; exit 1; }
+bidc(){ echo "$1" | sed 's/../0x&,/g; s/,$//'; }
 run(){   # $1 site A, $2 site B, $3 flag age (fresh|stale) -> prints the fake's counts; log in $T/nm.log
-  gcc -O2 -fPIC -shared -std=gnu99 -fvisibility=hidden -DNM_240710_SITE_A=$1UL -DNM_240710_SITE_B=$2UL -o "$T/nm.so" "$HERE/navi_mute_shim.c" -ldl -lpthread
+  gcc -O2 -fPIC -shared -std=gnu99 -fvisibility=hidden -DNM_240710_SITE_A=$1UL -DNM_240710_SITE_B=$2UL "-DNM_240710_BUILD_ID=$(bidc "${BID:-$FAKE_BID}")" -o "$T/nm.so" "$HERE/navi_mute_shim.c" -ldl -lpthread
   echo 3DH > "$T/fam"; rm -f "$T/nm.log"
   _tf=""; [ "$3" = fresh ] && _tf="$T/flag"
   TOUCH_FLAG="$_tf" NAVI_MUTE_FAM="$T/fam" NAVI_MUTE_LOG="$T/nm.log" NAVI_MUTE_FLAG="$T/flag" "$T/bin/AppNavi" "$T/nm.so"; }
 PASS=0; FAIL=0; ok(){ echo "  PASS  $*"; PASS=$((PASS+1)); }; bad(){ echo "  FAIL  $*"; FAIL=$((FAIL+1)); }
 rm -f "$T/flag"; R=$(run "$1" "$2" fresh)
 grep -q "landmark-keyed" "$T/nm.log" && grep -q "VALIDATED.*plain overload" "$T/nm.log" && grep -q "ARMED:" "$T/nm.log" \
-  && ok "unknown build-id: landmarks derived from the two sites, plain overload, armed" || { bad "not armed:"; cat "$T/nm.log"; }
+  && ok "240710-style entry (build-id + sites): landmarks derived from the two sites, plain overload, armed" || { bad "not armed:"; cat "$T/nm.log"; }
 [ "$R" = "4cc=0 123=1 tp=1" ] && ok "flag fresh: 0x4CC dropped, 0x123 and the TP method passed ($R)" || bad "flag fresh: got '$R'"
 rm -f "$T/flag"; R=$(run "$1" "$2" stale)
 [ "$R" = "4cc=1 123=1 tp=1" ] && ok "no flag: everything passed ($R)" || bad "no flag: got '$R'"
@@ -79,4 +82,6 @@ rm -f "$T/flag"; R=$(run "$(printf '0x%x' $(( $1 + 1 )))" "$2" fresh)
 grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "a wrong site: nothing hooked, no crash, all passed" || { bad "wrong site: '$R'"; cat "$T/nm.log"; }
 rm -f "$T/flag"; R=$(run 0x7fffffff0 "$2" fresh)
 grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "a site outside the image: refused before reading it, no crash" || { bad "outside: '$R'"; cat "$T/nm.log"; }
+rm -f "$T/flag"; R=$(BID=a0b7a1dc77a3f7cb613bc9cb2bfa388445f49d32 run "$1" "$2" fresh)
+grep -q "build-id differs - skipped" "$T/nm.log" && grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "right sites, other build-id: nothing hooked, all passed" || { bad "other build-id: '$R'"; cat "$T/nm.log"; }
 echo "== $PASS passed, $FAIL failed =="; [ "$FAIL" = 0 ]

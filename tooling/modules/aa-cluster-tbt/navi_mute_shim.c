@@ -29,7 +29,8 @@
  * This .so sends nothing itself: no CAN, no D-Bus call, no socket.
  *
  * VALIDATION (all before the swap, else inert): the main program is AppNavi with a known build-id (table FW below:
- *   260319 f872477e.. from Oldcustard; 260127 1e0ebcda.., landmarks read from that AppNavi binary); dlsym of
+ *   260319 f872477e.. from Oldcustard; 260127 1e0ebcda.., landmarks read from that AppNavi binary; 240710 a0b7a1dc..,
+ *   from its two call sites, cheesedasher); dlsym of
  *   SetCANMicomRecv / SetCANTPSENDMsg = base + that firmware's offsets; both call sites are `call <PLT>`; the PLT is
  *   `jmp *<GOT slot>`; the slot holds libQt5DBus's QDBusAbstractInterface::call; QDBusMessage() resolves. An AppNavi
  *   with any other build-id, or one landmark off, is left untouched.
@@ -58,7 +59,7 @@
 
 /* ---------------------------------------------------------------- AppNavi landmarks per firmware (A = load base) */
 /* plain = 1: the two senders call the PLAIN overload QDBusAbstractInterface::call(method, 8 x QVariant) (no CallMode).
-   A zero build_id = keyed by its landmarks alone (we do not have that AppNavi's build-id yet): the main program's two
+   got = 0 = keyed by its landmarks (with the build-id as a gate when it is known; a zero build_id = landmarks alone): the main program's two
    call sites must `call` one PLT stub, that stub must `jmp *` a GOT slot holding libQt5DBus's call, and each site must
    lie inside SetCANMicomRecv / SetCANTPSENDMsg as dlsym finds them. Then got / plt / setcan / settp = 0 (derived at
    run time; the reporter's own numbers are in the comment). Every address is checked against the program's mapped
@@ -69,6 +70,9 @@ typedef struct { const char *name; unsigned char build_id[20];
 #define NM_240710_SITE_A 0x2431022UL
 #define NM_240710_SITE_B 0x2ad20f8UL
 #endif
+#ifndef NM_240710_BUILD_ID        /* readelf -n /navi/Bin/AppNavi on 240710 (cheesedasher, 2026-12-20); the test passes its fake's */
+#define NM_240710_BUILD_ID 0xa0,0xb7,0xa1,0xdc,0x77,0xa3,0xf7,0xcb,0x61,0x3b,0xc9,0xcb,0x2b,0xfa,0x38,0x84,0x45,0xf4,0x9d,0x32
+#endif
 static const fw_t FW[] = {
   /* navigation 260319 (IONIQ 6), Oldcustard e9a83a9 */
   { "260319", {0xf8,0x72,0x47,0x7e,0x61,0x8b,0x84,0x99,0x13,0x26,0xa7,0x55,0x40,0x01,0xa5,0x92,0xcc,0x59,0xf9,0xba},
@@ -78,11 +82,12 @@ static const fw_t FW[] = {
     0x76a9cb0UL, 0x144bd00UL, 0x2ba1320UL, 0x2b90f5cUL, 0x2ba0f50UL, 0x2b90d00UL, 0 },
   /* navigation of head-unit firmware 240710 (Ioniq 5 AU), cheesedasher's byte report (2026-12-20): the plain overload,
      its only two call sites 0x2431022 / 0x2ad20f8 (which one is which sender is decided at run time). He read GOT
-     0x6352240 / PLT 0x10c3800 from the file; both are derived from the sites here. Build-id not known yet. */
-  { "240710", {0}, 0, 0, NM_240710_SITE_A, NM_240710_SITE_B, 0, 0, 1 },
+     0x6352240 / PLT 0x10c3800 from the file; both are derived from the sites here, and only in an AppNavi with this build-id. */
+  { "240710", {NM_240710_BUILD_ID}, 0, 0, NM_240710_SITE_A, NM_240710_SITE_B, 0, 0, 1 },
 };
 #define NFW ((int)(sizeof FW/sizeof FW[0]))
 static const fw_t *F;             /* the validated firmware */
+static unsigned char g_bid[20]; static int g_have_bid;   /* this AppNavi's GNU build-id, if it has one */
 static unsigned long g_got, g_plt, g_setcan, g_settp;   /* F's values, or derived at run time (landmark-keyed entry) */
 #define A_GOT_CALL  (g_got)
 #define A_PLT_CALL  (g_plt)
@@ -222,8 +227,9 @@ static int base_cb(struct dl_phdr_info *i, size_t s, void *d){
     const unsigned char *q=(const unsigned char*)(i->dlpi_addr+ph->p_vaddr), *e=q+ph->p_memsz;
     while (q+12<=e){ uint32_t nn=*(const uint32_t*)q, dn=*(const uint32_t*)(q+4), ty=*(const uint32_t*)(q+8);
       const unsigned char *nm=q+12, *ds=nm+((nn+3)&~3u);
-      if (ty==NT_GNU_BUILD_ID && nn==4 && !memcmp(nm,"GNU",4) && dn==20)
-        for (int f=0;f<NFW;f++) if (!memcmp(ds,FW[f].build_id,20)){ F=&FW[f]; A=i->dlpi_addr; return 1; }
+      if (ty==NT_GNU_BUILD_ID && nn==4 && !memcmp(nm,"GNU",4) && dn==20){
+        memcpy(g_bid,ds,20); g_have_bid=1;
+        for (int f=0;f<NFW;f++) if (FW[f].got && !memcmp(ds,FW[f].build_id,20)){ F=&FW[f]; A=i->dlpi_addr; return 1; } }
       q=ds+((dn+3)&~3u); } }
   return 1; }
 static int rel_target(uintptr_t at, unsigned char op0, int oplen, uintptr_t *t){
@@ -239,10 +245,11 @@ static int validate(void){
     if (!in_image(A_SITE_CAN,5,1) || !in_image(A_SITE_TP,5,1) || !in_image(A_PLT_CALL,6,1) || !in_image(A_GOT_CALL,8,0)){ lg("LANDMARK FAIL: %s table outside the mapped image",F->name); return -1; }
     if ((uintptr_t)dlsym(h,S_SETCAN)!=A+A_SETCAN){ lg("LANDMARK FAIL: SetCANMicomRecv not at base+%#lx",A_SETCAN); ok=0; }
     if ((uintptr_t)dlsym(h,S_SETTP)!=A+A_SETTP){ lg("LANDMARK FAIL: SetCANTPSENDMsg not at base+%#lx",A_SETTP); ok=0; } }
-  else {   /* no build-id match: try the landmark-keyed entries (zero build-id), derive got / plt / symbol offsets */
+  else {   /* no full-table match: try the landmark-keyed entries (got 0; build-id equal, or zero = landmarks alone), derive got / plt / symbol offsets */
     A=g_base; uintptr_t sc=(uintptr_t)dlsym(h,S_SETCAN), st=(uintptr_t)dlsym(h,S_SETTP);
     if (!A || !sc || !st){ lg("LANDMARK FAIL: AppNavi build-id unknown and SetCANMicomRecv / SetCANTPSENDMsg not found - nothing hooked"); return -1; }
-    for (int f=0;f<NFW && !F;f++){ const fw_t *e=&FW[f]; static const unsigned char z[20]; if (memcmp(e->build_id,z,20)) continue;
+    for (int f=0;f<NFW && !F;f++){ const fw_t *e=&FW[f]; static const unsigned char z[20]; if (e->got) continue;
+      if (memcmp(e->build_id,z,20) && (!g_have_bid || memcmp(e->build_id,g_bid,20))){ lg("  %s: build-id differs - skipped",e->name); continue; }
       uintptr_t t1,t2; unsigned long s1=e->site_can, s2=e->site_tp;
       if (!in_image(s1,5,1) || !in_image(s2,5,1) || !rel_target(A+s1,0xe8,1,&t1) || !rel_target(A+s2,0xe8,1,&t2) || t1!=t2){ lg("  %s: call sites do not match",e->name); continue; }
       unsigned long plt=t1-A; if (!in_image(plt,6,1)){ lg("  %s: PLT %#lx outside the image",e->name,plt); continue; }
@@ -254,7 +261,7 @@ static int validate(void){
       if (!((c1 && p2) || (p1 && c2))){ lg("  %s: call sites are not inside SetCANMicomRecv (base+%#lx) / SetCANTPSENDMsg (base+%#lx)",e->name,oc,ot); continue; }
       F=e; g_plt=plt; g_got=got; g_setcan=oc; g_settp=ot;
       lg("  %s: landmark-keyed: sites %#lx %#lx -> PLT %#lx -> GOT %#lx; SetCANMicomRecv base+%#lx SetCANTPSENDMsg base+%#lx",e->name,s1,s2,plt,got,oc,ot); }
-    if (!F){ lg("LANDMARK FAIL: AppNavi build-id is not 260319's f872477e.. nor 260127's 1e0ebcda.., and no landmark-keyed entry matched - nothing hooked"); return -1; } }
+    if (!F){ lg("LANDMARK FAIL: AppNavi build-id %02x%02x%02x%02x.. is not 260319's f872477e.., 260127's 1e0ebcda.. nor 240710's a0b7a1dc.., and no landmark-keyed entry matched - nothing hooked",g_bid[0],g_bid[1],g_bid[2],g_bid[3]); return -1; } }
   uintptr_t t;
   if (!rel_target(A+A_SITE_CAN,0xe8,1,&t) || t!=A+A_PLT_CALL){ lg("LANDMARK FAIL: SetCANMicomRecv call site"); ok=0; }
   if (!rel_target(A+A_SITE_TP,0xe8,1,&t) || t!=A+A_PLT_CALL){ lg("LANDMARK FAIL: SetCANTPSENDMsg call site"); ok=0; }

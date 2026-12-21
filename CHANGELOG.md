@@ -24,8 +24,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 - **Cluster turn-by-turn without AppNavi's flicker on firmware 240710** (navi_mute, #3): its AppNavi sends through the
   plain QDBusAbstractInterface::call overload; the shim now hooks that one too. That AppNavi is recognised by its
-  landmarks alone (its two call sites, their PLT stub and GOT slot, the senders found by name), since its build-id is
-  not known yet. Every address is range-checked first, so a mismatch leaves it inert. Host-tested, not yet on a car.
+  build-id plus its landmarks (its two call sites, their PLT stub and GOT slot, the senders found by name). Every
+  address is range-checked first, so a mismatch leaves it inert. Host-tested, not yet on a car.
 - **3D-High wheel speeds:** can0 0x0A2 (four wheels, ×0.03125 km/h, about 20 Hz while moving) feeds the Speed page's
   wheel speeds and the fast speed N Sound uses; the cluster's 0x1AB updates only every 100-600 ms. Found and checked on an
   Ioniq 5 drive by cheesedasher.
