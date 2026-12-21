@@ -64,6 +64,15 @@ All refused unless the exact bytes match (`AA start-up landmarks … VALIDATED (
 **Untested:** the VM has no phone and AppProjection is not running there; only offline byte checks + build. The car is the test.
 
 ## Hotspot options + session state for the hub
+- **AP country:** The shared Android Auto / CarPlay hotspot defaults to `PT`. If the car is in another country, put
+  `COUNTRY=AU` (replace `AU` with your two-letter country code) in `<stick>/ndg-projection.conf`, one setting per line.
+  This file is read as data, not executed. `AA_AP_COUNTRY` in the worker environment takes precedence; an invalid or
+  absent value falls back to `PT`. Stop and start wireless projection to apply the change; it does not alter wired
+  Android Auto or CarPlay. With the hotspot up, `cat /tmp/.ndg_ap_country` shows the selected code and
+  `wl -i wlan0 country` shows the radio setting. If the phone reconnects repeatedly, compare these values with the
+  country where the vehicle is operating before changing channels or Bluetooth settings. Remove the `COUNTRY` line
+  and restart projection to restore the default. One Australian IONIQ 5 trial stopped recurring disconnects after
+  selecting `AU`; this does not establish that every disconnect has the same cause.
 - **`AA_AP_SSH`** (full build only, default 0): while the AA hotspot is up, dropbear listens on **10.10.0.1:22 only**,
   key-only (the `SSH_PUBKEY` line of `<stick>/ndg-private.conf`, read like payload.sh; no key → skipped, we never ship
   one; no dropbear on the stick → skipped), firewall `-i wlan0 -s 10.10.0.0/24 -d 10.10.0.1 --dport 22 ACCEPT`, root's

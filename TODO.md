@@ -1,5 +1,10 @@
 # NDG: open engineering (reverse engineering needed)
 
+## Wireless projection AP country
+
+The AP country override is documented and host-tested. Confirm on more non-Portugal vehicles whether selecting the
+operating country improves reconnect stability, and verify the setting across a full reboot and a longer drive.
+
 ## Profile: Driver Attention Warning (DAW) and Speed-limit warning
 
 The Profile page (module `profile`, untested; applied on command only) can save Leave / Off / On for both, but:

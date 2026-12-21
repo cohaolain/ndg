@@ -7,6 +7,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 ## Unreleased (since v2026.12.18)
 
+- Document the shared wireless projection AP country override and its readback/rollback checks. Add a host regression
+  test for the configured country, environment precedence, and fallback. An Australian IONIQ 5 trial kept wireless
+  Android Auto connected after switching the AP radio from `PT` to `AU`; longer-term validation remains open.
+
 ## v2026.12.18 (18 December 2026)
 
 ### Highlights
