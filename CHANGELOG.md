@@ -17,11 +17,40 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
+- **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection, one app restart for CarPlay + AA
+  add-ons; CarPlay long-drive crash fixed (from **LocalPaperAI**'s addioCable)
+- **CarPlay phone switcher** on the CarPlay page; **cluster distances in miles** on E-GMP (**thewillwilson**) - both untested
 
 ### Details
 
 #### New
 
+- **Cluster turn-by-turn in miles / yards on E-GMP (3D-High) cars:** when the phone's navigation shows imperial units,
+  the far-turn distance and the destination distance go to the cluster in miles with a decimal (yards below about
+  0.2 mi), using the unit encoding **thewillwilson** decoded from an IONIQ 5's own navigation in LocalPaperAI's
+  **addioCable**. New setting `AA_TBT_UNITS` (0 follow the phone, 1 always metric, 2 always imperial). The near-turn
+  distance stays in metres (that frame has no unit field); 2D clusters (Inster) stay metric until their imperial code is
+  known. Host-tested, not yet on a car.
+- **One projection-app restart for CarPlay and Android Auto** (`CP_AA_PRELOAD`, default on; untested on a car): when
+  CarPlay's audio shim restarts the projection app, the shim also loads the Android Auto helpers this plug needs
+  (wireless start, EV model, cluster turn-by-turn) as soon as the app's receiver libraries are up. The start-up scripts
+  wait for that and only arm them, instead of patching each one into the running app afterwards. Without the CarPlay
+  shim nothing changes.
+- **80 MHz projection hotspot** (`PROJ_AP_WIDE`, default on): the shared Android Auto / CarPlay hotspot asks for 802.11ac
+  80 MHz instead of 20 MHz (about four times the link rate for the video); if the head unit does not bring it up that way
+  it restarts at 20 MHz by itself. From addioCable.
+- **Connection tuned for video** (`AA_NET_TUNE`, default on): a large receive buffer on Android Auto's video connection
+  (set again if the head unit shrinks it), no send delay, quick acknowledgements and Wi-Fi video priority; the kernel's
+  buffer limits raised to match, and the Wi-Fi chip's channel-interference hopping off (the hotspot's channel is fixed).
+  From addioCable.
+- **Android Auto start on firmware the table does not know** (with "Untested features"): the native helper finds what the
+  wireless start needs at run time (the controller from its type information, the start slot by name, the structure
+  layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The
+  first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth bridge still needs the
+  validated vbtd, so this helps only where vbtd is unchanged.
+- **CarPlay phone switcher** (`CP_SWITCHER`, default on; untested on a car): the CarPlay page lists the phones paired with
+  the car while CarPlay runs; tap one to move CarPlay to it (the current session ends first). The list lives in RAM, and
+  phone addresses never reach the page or the logs. After addioCable's switcher.
 - **Cluster turn-by-turn without AppNavi's flicker on firmware 240710** (navi_mute, #3): its AppNavi sends through the
   plain QDBusAbstractInterface::call overload; the shim now hooks that one too. That AppNavi is recognised by its
   build-id plus its landmarks (its two call sites, their PLT stub and GOT slot, the senders found by name). Every
@@ -44,12 +73,16 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
+- **CarPlay:** the car opens CarPlay on the phone 1 s after its Bluetooth connects (was 3 s), as addioCable does.
 - **3D-High preconditioning** (Maps relay and the Preconditioning page) runs with TRY_UNTESTED=1 alone: the translated
   0x0C7 / 0x4ED started an EV6's battery heater (ultragain, #4). Cluster turn-by-turn and the CAN TX hand tests on 3D-High
   still also need TRY_3D_CAN=1.
 
 #### Fixed
 
+- **CarPlay:** no more projection crash on long drives (song progress no longer re-sent to the car several times a
+  second), quicker first connection, and the car no longer connects before the CarPlay receiver is up (e.g. after the
+  reverse camera) or gets stuck on a stale Bluetooth link. Ported from **LocalPaperAI**'s addioCable.
 - **navi_mute missed an AppNavi that started late:** it waited 4 minutes for the factory navigation at plug, then gave
   up, so a stick inserted later, or a factory navigation not running yet, was never muted. It now keeps looking for
   AppNavi for the whole drive and loads when it starts. It also runs with CarPlay cluster guidance alone
