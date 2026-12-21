@@ -82,6 +82,10 @@ EXP_APP=8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3,726c69c
 EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865,791a6321ad200be2019906a19170869a676e7067c9402cb7a14b7cca6f1b02aa
 EXP_VBT=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387
 EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd
+# Generic mode (TRY_UNTESTED=1): an AppProjection / liblinux-head-unit build not listed above may still be tried: the native
+# helper then derives what the wireless start needs at run time and refuses by itself if anything does not check out
+# (native.log "GENERIC mode"). vbtd-51 and libreceiver-lib stay strict (the vbtd bridge has fixed addresses).
+fp_generic_ok(){ case "$1" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null;; *) return 1;; esac; }
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
 # key: payload.sh exports the per-stick one; a start from the hub / a re-arm reads the same file (on-car: a re-armed start
 # used a random key, and CarPlay then refused the shared AP as "different config")
@@ -247,7 +251,9 @@ ok=1; _vb="/app/bin/vbtd-51 $EXP_VBT"; [ "$MODE" = wired ] && _vb=""   # wired: 
 for pair in "/app/bin/AppProjection $EXP_APP" "/app/lib/liblinux-head-unit.so $EXP_LHU" $([ -n "$_vb" ] && echo "VB") "/app/lib/libreceiver-lib.so $EXP_RCV"; do
   [ "$pair" = VB ] && pair=$_vb
   f=${pair% *}; want=${pair#* }; got=$(sha256sum "$f" 2>/dev/null | cut -c1-64)
-  case ",$want," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  $f" >>"$L" || { echo "  fingerprint MISMATCH $f got=$got" >>"$L"; ok=0; }
+  if case ",$want," in *",${got:-none},"*) true;; *) false;; esac; then echo "  fingerprint OK  $f" >>"$L"
+  elif [ -n "$got" ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: the native helper's generic mode decides" >>"$L"
+  else echo "  fingerprint MISMATCH $f got=$got" >>"$L"; ok=0; fi
 done
 [ $ok = 1 ] || { mark "REFUSED: firmware differs from the validated build"; finish 2; }
 fi
@@ -271,7 +277,9 @@ if [ "$FAST" = 1 ]; then   # join the background fingerprints (bounded); a hash 
     sleep 0.25; _fw=$((_fw+1)); done
   ok=1; _k=1; while [ "$_k" -le "$FPN" ]; do
     _pr=$(cat "$FPD/$_k.want" 2>/dev/null); f=${_pr% *}; want=${_pr#* }; got=$(cat "$FPD/$_k.got" 2>/dev/null)
-    case ",$want," in *",${got:-none},"*) echo "  fingerprint OK  $f" >>"$L";; *) echo "  fingerprint MISMATCH $f got=${got:-not computed within ${AA_FP_WAIT:-90}s}" >>"$L"; ok=0;; esac
+    case ",$want," in *",${got:-none},"*) echo "  fingerprint OK  $f" >>"$L";;
+      *) if [ -n "$got" ] && [ "$got" != none ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: the native helper's generic mode decides" >>"$L"
+         else echo "  fingerprint MISMATCH $f got=${got:-not computed within ${AA_FP_WAIT:-90}s}" >>"$L"; ok=0; fi;; esac
     _k=$((_k+1)); done
   [ "$FPN" -ge 3 ] || ok=0; rm -rf "$FPD"; echo "  fingerprints (parallel) joined after $((_fw/4))s" >>"$L"
   [ $ok = 1 ] || { mark "REFUSED: firmware differs from the validated build"; finish 2; }
@@ -348,6 +356,8 @@ sec "S2 inject helper into AppProjection"
 [ -f /tmp/.ndg_cp_shim_busy ] && mark "S2 waiting for CarPlay's audio shim to restart AppProjection first (up to ${AA_CP_SHIM_WAIT:-90}s)"
 aa_cp_shim_wait "" "chk_stop S2"; _cw=$AA_CPW
 [ "$_cw" -gt 0 ] && { mark "S2 CarPlay's audio step done after ${_cw}s"; P=$(pidof1 AppProjection); }
+# shared shim (carplay/_cpaac.sh cp_stage_preload): CarPlay's audio shim may be loading the helper itself - wait for it
+aa_shim_preload_wait ndg_aa_native.so "" "chk_stop S2" && { P=$(pidof1 AppProjection); mark "S2 helper loaded by CarPlay's audio shim at AppProjection start (no inject)"; }
 if grep -q ndg_aa_native.so /proc/$P/maps 2>/dev/null; then echo "  helper already loaded in pid $P" >>"$L"
 else
   chk_stop S2

@@ -59,6 +59,9 @@
 #include <poll.h>
 #include <sys/uio.h>
 #include <sys/mman.h>
+#include <dirent.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 #define DIR_ "/run/ndg_aa"
 
@@ -109,6 +112,14 @@ static const appfw_t APPFW[] = {
       0x432958 },
 };
 #define NAPPFW ((int)(sizeof APPFW / sizeof APPFW[0]))
+/* Generic mode (an AppProjection no entry matches): the wireless start needs only the CAAPCtrl vtable (derived from its
+   typeinfo, then every instance's Qt className is checked), Qt's invokeMethod by slot NAME (returns false if the slot does not
+   exist) and liblinux-head-unit's exported symbols. The struct offsets it reads / writes are checked against the library's own
+   vtable symbols first (CAAPCtrl+0x70 -> CAndroidAutoInterface, CAndroidAutoMain+0x80160 -> DeviceManager). The notice patch,
+   auto-open and navigation priority need per-firmware code addresses and are refused. UNTESTED on a car. */
+static const appfw_t FW_GENERIC = { "generic", 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0, 0,  NULL, NULL,  0, 0, 0,  NULL,  0 };
+#define FW_IS_GENERIC (FW == &FW_GENERIC)
+static uintptr_t VT_AAIFACE, VT_DEVMGR;   /* absolute vtable address points from the symbols (0 = no symbol: not checked) */
 static const appfw_t *FW;                 /* the matched entry (NULL = unknown AppProjection: only 'status') */
 static uintptr_t CAAP_VT_RVA, LHU_VT_RVA; /* resolved (table or derived) */
 #define RVA_ONSTART   (FW->onstart)
@@ -239,8 +250,18 @@ static int pick_fw(void) {
         if (str_at(APPFW[f].onstart_str, "void CAAPCtrl::onStartAAPInterface()")) continue;
         FW = &APPFW[f];
     }
-    if (!FW) { lg("LANDMARK FAIL: AppProjection matches no known firmware (onStartAAPInterface prologue + string) -> only 'status'"); return -1; }
     uintptr_t d = derive_caap_vt();
+    if (!FW) {
+        static const char qfi[] = "void CAAPCtrl::onStartAAPInterface()"; int have = 0;
+        for (int i = 0; i < NAPPSEG && !have; i++)
+            if (!APPSEG[i].w && memmem((const void *)APPSEG[i].lo, APPSEG[i].hi - APPSEG[i].lo, qfi, sizeof qfi)) have = 1;
+        if (!d || !have) { lg("LANDMARK FAIL: AppProjection matches no known firmware and the generic mode is refused (CAAPCtrl vtable %s, slot string %s) -> only 'status'",
+                              d ? "derived" : "NOT derived", have ? "present" : "ABSENT"); return -1; }
+        FW = &FW_GENERIC; CAAP_VT_RVA = d;
+        lg("AppProjection firmware not in the table -> GENERIC mode (untested): CAAPCtrl vtable %#lx derived from its typeinfo; wireless start only (notice / auto-open / navigation priority refused)",
+           (unsigned long)d);
+        return 0;
+    }
     if (FW->caap_vt && d && d != FW->caap_vt) { lg("LANDMARK FAIL: derived CAAPCtrl vtable %#lx != table %#lx", (unsigned long)d, (unsigned long)FW->caap_vt); return -2; }
     CAAP_VT_RVA = FW->caap_vt ? FW->caap_vt : d;
     if (!CAAP_VT_RVA) return -2;
@@ -291,6 +312,9 @@ static int resolve(void) {
            (unsigned long)got, (unsigned long)FW->lhu_vt); return -1;
     }
     LHU_VT_RVA = got;
+    void *vi = dlsym(lh, "_ZTV21CAndroidAutoInterface"), *vd = dlsym(lh, "_ZTV13DeviceManager");
+    VT_AAIFACE = vi ? (uintptr_t)vi + 0x10 : 0; VT_DEVMGR = vd ? (uintptr_t)vd + 0x10 : 0;
+    if (FW_IS_GENERIC) lg("generic: offset checks via vtables CAndroidAutoInterface %s, DeviceManager %s", vi ? "yes" : "no symbol", vd ? "yes" : "no symbol");
     if (!FW->lhu_vt) lg("liblinux-head-unit: CAndroidAutoMain vtable base+%#lx (from the symbol; not pinned for %s)", (unsigned long)got, FW->name);
     return 0;
 }
@@ -336,7 +360,11 @@ static void *dm_of_u(void **aamain_out) {
     if (!m || !readable((uintptr_t)m, 0x80168)) return NULL;
     if (rq((uintptr_t)m) != BASE_LHU + LHU_VT_AAMAIN) { lg("mAAMain=%p but vtable %#lx != CAndroidAutoMain -> refusing", m, (unsigned long)rq((uintptr_t)m)); if (aamain_out) *aamain_out = NULL; return NULL; }
     void *dm = (void *)rq((uintptr_t)m + 0x80160);
-    return (dm && readable((uintptr_t)dm, 0x80)) ? dm : NULL;
+    if (!dm || !readable((uintptr_t)dm, 0x80)) return NULL;
+    if (FW_IS_GENERIC && VT_DEVMGR && rq((uintptr_t)dm) != VT_DEVMGR) {
+        static int said; if (!said++) lg("generic: CAndroidAutoMain+0x80160 is not a DeviceManager on this firmware (vtable %#lx) -> refusing", (unsigned long)rq((uintptr_t)dm));
+        return NULL; }
+    return dm;
 }
 
 static void dump_state(const char *tag) {
@@ -354,17 +382,24 @@ static void cmd_status(void) {
        getpid(), FW ? FW->name : "UNKNOWN");
     if (!FW || !CAAP_VT_RVA) return;
     uint8_t pb[sizeof ONSTART_ORIG];
-    int pro = sread(BASE_APP + RVA_ONSTART, pb, sizeof pb) == 0 && memcmp(pb, ONSTART_ORIG, sizeof pb) == 0;
-    lg("landmark onStartAAPInterface prologue @%#lx: %s", (unsigned long)(BASE_APP + RVA_ONSTART), pro ? "OK" : "MISMATCH");
+    if (FW_IS_GENERIC) lg("landmark onStartAAPInterface prologue: not checked (generic mode: the slot is invoked by name)");
+    else { int pro = sread(BASE_APP + RVA_ONSTART, pb, sizeof pb) == 0 && memcmp(pb, ONSTART_ORIG, sizeof pb) == 0;
+    lg("landmark onStartAAPInterface prologue @%#lx: %s", (unsigned long)(BASE_APP + RVA_ONSTART), pro ? "OK" : "MISMATCH"); }
     void *c = find_caapctrl(1);
     if (c) lg("CAAPCtrl=%p  +0x70 CAndroidAutoInterface=%p", c, *(void **)((char *)c + 0x70));
     dump_state("state");
 }
 
+static int aaiface_ok(void *iface) {   /* generic mode only: the +0x70 member must carry CAndroidAutoInterface's vtable */
+    if (!FW_IS_GENERIC || !VT_AAIFACE || !iface) return 1;
+    int ok; pthread_mutex_lock(&MAPS_LK); load_maps(); ok = readable((uintptr_t)iface, 8) && rq((uintptr_t)iface) == VT_AAIFACE; pthread_mutex_unlock(&MAPS_LK);
+    return ok;
+}
 static void cmd_coldstart(void) {
     void *c = find_caapctrl(1);
     if (!c) { lg("coldstart: REFUSED - no unique validated CAAPCtrl"); return; }
     void *iface = *(void **)((char *)c + 0x70);
+    if (iface && !aaiface_ok(iface)) { lg("coldstart: REFUSED - CAAPCtrl+0x70 is not a CAndroidAutoInterface on this firmware (generic mode)"); return; }
     if (iface) { lg("coldstart: not needed, CAndroidAutoInterface already %p", iface); dump_state("coldstart"); return; }
     QGArg z = { 0, 0 };
     int r = qInvoke(c, "onStartAAPInterface", 2 /* Qt::QueuedConnection */, z, z, z, z, z, z, z, z, z, z, z);
@@ -648,6 +683,60 @@ static int tcp_established(int port) {
     }
     fclose(f); return hit;
 }
+/* AA_NET_TUNE (default 1; 0 in /tmp/.ndg_settings.conf = off): the factory TcpServer's :5288 sockets get a big receive
+   buffer (video comes in from the phone), no Nagle, quick ACKs and the Wi-Fi video priority (SO_PRIORITY 5, DSCP CS4 /
+   IP_TOS 0x88 -> WMM video queue). The listener is tuned first (accepted sockets inherit all but TCP_QUICKACK), then each
+   established socket once. Same process, so a plain setsockopt on AppProjection's own fd. (After addioCable, which tunes
+   the same socket.) wireless.sh raises net.core.rmem_max / wmem_max so the buffer size is not clamped. */
+static int net_tune_on(void) {
+    static int v = -1; if (v >= 0) return v;
+    v = 1; FILE *f = fopen("/tmp/.ndg_settings.conf", "r"); char ln[128];
+    if (f) { while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "AA_NET_TUNE=0", 13)) v = 0; fclose(f); }
+    return v;
+}
+static unsigned long TUNED[16]; static int NTUNED;
+static void tune_fd(int fd, int est) {
+    int one = 1, rb = 2 * 1024 * 1024, pr = 5, tos = 0x88, bad = 0;
+    bad += setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rb, sizeof rb) != 0;
+    bad += setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) != 0;
+    bad += setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &pr, sizeof pr) != 0;
+    bad += setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0;
+    if (est) bad += setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof one) != 0;
+    int got = 0; socklen_t gl = sizeof got; getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &got, &gl);
+    lg("net tune: %s fd %d: rcvbuf %d B, nodelay, priority 5, tos 0x88%s%s", est ? "phone connection" : "listener", fd, got,
+       est ? ", quickack" : "", bad ? " (some options refused)" : "");
+}
+/* recheck = also look again at sockets tuned before: liblinux-head-unit sets its own small SO_RCVBUF (16 KB per addioCable),
+   possibly after we tuned an accepted socket; one under 1 MB is tuned again (logged each time, so a fight shows) */
+static void net_tune(int port, int recheck) {
+    if (!port || !net_tune_on()) return;
+    FILE *f = fopen("/proc/net/tcp", "r"); if (!f) return;
+    char line[256], want[8]; unsigned long ino[8]; int st[8], n = 0, fresh = 0; snprintf(want, sizeof want, ":%04X", port);
+    while (fgets(line, sizeof line, f) && n < 8) {
+        char loc[64]; unsigned s2; unsigned long in;
+        if (sscanf(line, "%*d: %63s %*s %x %*s %*s %*s %*s %*s %lu", loc, &s2, &in) != 3 || !in) continue;
+        size_t ll = strlen(loc); if (ll < 5 || strcmp(loc + ll - 5, want)) continue;
+        if (s2 != 0x0A && s2 != 0x01) continue;
+        int seen = 0; for (int k = 0; k < NTUNED && k < 16; k++) if (TUNED[k] == in) seen = 1;
+        if (!seen) fresh = 1;
+        ino[n] = in; st[n] = s2; n++;
+    }
+    fclose(f); if (!n || (!fresh && !recheck)) return;
+    DIR *d = opendir("/proc/self/fd"); if (!d) return; struct dirent *e;
+    while ((e = readdir(d))) {
+        char pth[300], tg[64]; snprintf(pth, sizeof pth, "/proc/self/fd/%s", e->d_name);
+        ssize_t l = readlink(pth, tg, sizeof tg - 1); if (l <= 0) continue; tg[l] = 0;
+        unsigned long in; if (sscanf(tg, "socket:[%lu]", &in) != 1) continue;
+        for (int k = 0; k < n; k++) if (ino[k] == in) {
+            int fd = atoi(e->d_name), seen = 0, rb = 0; socklen_t gl = sizeof rb;
+            for (int j = 0; j < NTUNED && j < 16; j++) if (TUNED[j] == in) seen = 1;
+            if (seen && (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rb, &gl) || rb >= 1024 * 1024)) continue;
+            if (seen) lg("net tune: fd %d receive buffer back at %d B (set by the head unit) - tuning again", fd, rb);
+            tune_fd(fd, st[k] == 0x01);
+            if (!seen) { TUNED[NTUNED % 16] = in; NTUNED++; } }
+    }
+    closedir(d);
+}
 static void *monitor_thread(void *u) {
     (void)u; int l0 = -1, e0 = -1;
     for (int i = 0; i < 20 && !BRIDGE_ON; i++) usleep(50000);
@@ -655,6 +744,8 @@ static void *monitor_thread(void *u) {
         int l = tcp_listening(LISTEN_PORT), e = tcp_established(LISTEN_PORT);
         if (l != l0) { lg(l == 1 ? "TCP_LISTENING :%d (native TcpServer up)" : "tcp :%d not listening", LISTEN_PORT); l0 = l; }
         if (e != e0) { lg(e == 1 ? "PHONE_TCP_CONNECTED on :%d (AA session over Wi-Fi)" : "no established :%d connection", LISTEN_PORT); e0 = e; }
+        static unsigned tk; tk++;
+        if (l == 1 || e == 1) net_tune(LISTEN_PORT, tk % 5 == 0);
         void *m; void *dm = dm_of(&m);
         static int t0 = -9; int t = dm ? dmGetDeviceType(dm) : -1;
         if (t != t0) { lg("DeviceManager deviceType=%d (0 usb,1 wireless,2 none)%s", t, t == 1 ? "  NATIVE_CONNECTED_DEVICE=1" : ""); t0 = t; }
@@ -733,6 +824,7 @@ static void cmd_density(int want) {
    @0x7D910 cmp r12d,imm8 ; jne ; (context). Both rip-relative operands must land on the table's singleton / key. */
 static int aa_landmarks(void) {
     uint8_t v = 0;
+    if (FW_IS_GENERIC) return -10;   /* no per-firmware addresses */
     if (pat(FW->g_ldr, "48 8b 1d ?? ?? ?? ??") || rip_target(FW->g_ldr, 3, 7) != FW->g_ptr) return -1;
     if (pat(FW->n_lea, "48 8d 3d ?? ?? ?? ??") || rip_target(FW->n_lea, 3, 7) != FW->n_key) return -2;
     if (pat(FW->n_call, FW->n_call_pat)) return -3;
@@ -899,6 +991,7 @@ static pthread_mutex_t NF_LK = PTHREAD_MUTEX_INITIALIZER;
 
 static int nf_landmarks(void) {
     uint8_t b[64];
+    if (FW_IS_GENERIC) return -10;
     if (sread(BASE_APP + RVA_NF_ROUTE, b, sizeof NF_ROUTE_PRO) || memcmp(b, NF_ROUTE_PRO, sizeof NF_ROUTE_PRO)) return -1;
     if (pat(FW->r_body, FW->r_body_pat) || call_got(FW->r_body + 19) != FW->snfc_got) return -2;
     if (pat(FW->r_proj, FW->r_proj_pat) || call_got(FW->r_proj + 5) != FW->snfc_got) return -3;

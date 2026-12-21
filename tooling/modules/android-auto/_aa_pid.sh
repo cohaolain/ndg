@@ -39,6 +39,24 @@ aa_cp_shim_wait(){
       [ $(( $(aa_uptime) - _ct )) -gt 20 ] && break; fi                                              # pre-marker, no worker
     [ -n "${2:-}" ] && eval "$2"
     sleep 1; AA_CPW=$((AA_CPW+1)); done; }
+# aa_shim_preload_wait SO [MAX_S=100] [EACH]: when CarPlay's audio shim loads SO itself (carplay/_cpaac.sh cp_stage_preload:
+# SO listed in /run/.ndg_cp_fw/also.list and the shim is in AppProjection), wait until the shim reports it is done
+# (/run/iap2bt/also.done names the current AppProjection pid) or SO is mapped, so a caller never injects a second copy
+# while the shim is still loading it. rc 0 = SO is mapped (re-arm only), 1 = not preloaded here (inject as before).
+AA_CPFW=${AA_CPFW:-/run/.ndg_cp_fw}; AA_CPRUN=${AA_CPRUN:-/run/iap2bt}   # (overridable for the host test only)
+aa_shim_preload_wait(){
+  _ps=$1; _pm=${2:-100}; _pw=0
+  grep -q "/$_ps\$" "$AA_CPFW/also.list" 2>/dev/null || return 1
+  while [ "$_pw" -lt "$_pm" ]; do
+    _pp=$(aa_pid_of AppProjection)
+    if [ -n "$_pp" ]; then
+      grep -q "/$_ps" "$AA_PROC/$_pp/maps" 2>/dev/null && return 0
+      grep -q /run/.ndg_cp_fw/libCarPlayAppFramework.real.so "$AA_PROC/$_pp/maps" 2>/dev/null || return 1   # no shim: inject
+      [ "$(cut -d' ' -f1 "$AA_CPRUN/also.done" 2>/dev/null)" = "$_pp" ] && return 1                        # shim done, SO not loaded
+    fi
+    [ -n "${3:-}" ] && eval "$3"
+    sleep 1; _pw=$((_pw+1)); done
+  return 1; }
 AA_STABLE_CACHE=${AA_STABLE_CACHE:-/tmp/.ndg_aa_stable}
 aa_fast_on(){ _af=${AA_FAST_START:-$(sed -n 's/^AA_FAST_START=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)}; [ "${_af:-1}" = 1 ]; }
 aa_proc_start(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; _s=${_s##*) }; set -- $_s; [ $# -ge 20 ] || return 1; shift 19; echo "$1"; }

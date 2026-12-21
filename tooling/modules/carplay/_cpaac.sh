@@ -38,6 +38,30 @@ cp_stage_bind(){
   mv -f "$_rn.new" "$_rn"; mv -f "$_sn.new" "$_sn"; chmod 755 "$_rn" "$_sn"
   smk '_' /run/.ndg_cp_fw "$_rn" "$_sn"
   cp_runfiles
+  cp_stage_preload
   mount --bind "$_sn" "$FW" 2>>"$L" || { echo "audio shim: bind FAILED - skipped" >>"$L"; return 1; }
   return 0
+}
+# Shared shim (CP_AA_PRELOAD=1, default): the AppProjection restart for the audio shim also loads the Android Auto helpers
+# that this plug's settings want, so they are in the new process from its start instead of being ptrace-injected after it.
+# libcpaac.so dlopen()s each path in $CPFW/also.list once liblinux-head-unit + libreceiver-lib are mapped (only names it
+# knows, only from $CPFW), skips one that is already mapped, then writes /run/iap2bt/also.done "<pid> <n>". The arm scripts
+# (wireless.sh S2, ev-model/arm.sh, aa-cluster-tbt/arm.sh) wait for that (_aa_pid.sh aa_shim_preload_wait), find the helper
+# loaded and only re-arm it. An empty list = nothing preloaded: the injections work as before.
+cp_sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
+cp_stage_preload(){
+  _al=$CPFW/also.list; rm -f "$_al" "$_al.new" /run/iap2bt/also.done
+  [ "$(cp_sv CP_AA_PRELOAD)" = 0 ] && { echo "audio shim: CP_AA_PRELOAD=0 - Android Auto helpers are injected separately" >>"$L"; return 0; }
+  _want=""; _pc=$(cp_sv AA_PRECOND)
+  [ "$(cp_sv AA_WIRELESS_AUTO)" = 1 ] && _want="$_want ndg_aa_native.so"
+  [ "$(cp_sv AA_EV_MODEL)" = 1 ] && _want="$_want ev_aa_model.so"
+  { [ "$(cp_sv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; } && _want="$_want aa_nav.so"
+  : > "$_al.new"; _got=""
+  for _so in $_want; do
+    [ -f "$BIN/$_so" ] || continue
+    cp "$BIN/$_so" "$CPFW/$_so.new" && mv -f "$CPFW/$_so.new" "$CPFW/$_so" || { rm -f "$CPFW/$_so.new"; continue; }   # new inode: never rewrite a mapped .so
+    chmod 755 "$CPFW/$_so"; smk '_' "$CPFW/$_so"; echo "$CPFW/$_so" >> "$_al.new"; _got="$_got $_so"
+  done
+  chmod 644 "$_al.new"; smk '_' "$_al.new"; mv -f "$_al.new" "$_al"
+  echo "audio shim: Android Auto helpers loaded with it:${_got:- none}" >>"$L"
 }

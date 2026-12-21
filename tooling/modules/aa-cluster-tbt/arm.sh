@@ -93,8 +93,11 @@ command -v chsmack >/dev/null 2>&1 && chsmack -a '*' "$CONF" "$SLOG" "$SLOG.1" "
 cat "$CONF" >>"$L"
 
 : >>"$SLOG"; S0=$(wc -l <"$SLOG")
+# shared shim (carplay/_cpaac.sh cp_stage_preload): CarPlay's audio shim may load it at AppProjection start - wait for that
+aa_shim_preload_wait aa_nav.so && { P=$(pidof1 AppProjection); echo "  loaded by CarPlay's audio shim at AppProjection start (no inject)" >>"$L"; }
 if loaded "$P"; then
   sec "S2 receiver already loaded in pid $P -> re-arm"
+  fifo_send reload   # it may have loaded before S1 wrote $CONF (preloaded by the CarPlay shim)
   fifo_send arm || { mark "STOP: receiver mapped but $FIFO missing"; finish 5; }
   wait_log "already|ARMED:|arm: REFUSED" 5
 else

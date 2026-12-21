@@ -32,6 +32,7 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <link.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -2758,4 +2759,58 @@ __attribute__((constructor)) static void hello(void)
 	}
 	load_srcvers();
 	if (g_srcvers[0]) L("receiver version for the phone: %s (/info, RTSP Server header)", g_srcvers);
+}
+
+/* ---- NDG: our other AppProjection helpers through this shim (one patch: no ptrace inject, back after an AppProjection
+ * restart). /run/.ndg_cp_fw/also.list (root-written, staged with this shim by carplay/_cpaac.sh) names helpers staged next
+ * to it; only the three below, only from that folder. Each is loaded once liblinux-head-unit + libreceiver-lib are mapped
+ * (what the injected copies needed), and never if one with that name is already mapped (an earlier ptrace inject).
+ * Their arm scripts then find them loaded and only re-arm. Done marker: /run/iap2bt/also.done = "<pid> <n loaded>". */
+#define PRELOAD_DIR "/run/.ndg_cp_fw/"
+#define PRELOAD_LIST PRELOAD_DIR "also.list"
+#define PRELOAD_DONE CPAAC_RUNDIR "/also.done"
+static const char *const PRELOAD_OK[] = { "ndg_aa_native.so", "ev_aa_model.so", "aa_nav.so", NULL };
+static int pl_cb(struct dl_phdr_info *i, size_t sz, void *d)
+{
+	(void)sz; const char *n = i->dlpi_name, *b;
+	if (!n || !*n) return 0;
+	b = strrchr(n, '/'); b = b ? b + 1 : n;
+	return strcmp(b, (const char *)d) == 0;
+}
+static int pl_mapped(const char *base) { return dl_iterate_phdr(pl_cb, (void *)base); }
+static void pl_done(int n)   /* always written: the arm scripts wait for it (android-auto/_aa_pid.sh aa_shim_preload_wait) */
+{
+	FILE *d = fopen(PRELOAD_DONE, "w");
+	if (d) { fprintf(d, "%d %d\n", (int)getpid(), n); fclose(d); }
+}
+static void *preload_thread(void *u)
+{
+	(void)u; int i, n = 0; char line[256];
+	for (i = 0; i < 900 && !(pl_mapped("liblinux-head-unit.so") && pl_mapped("libreceiver-lib.so")); i++) usleep(100000);
+	if (i >= 900) { L("preload: liblinux-head-unit / libreceiver-lib not mapped after 90 s - helpers not loaded"); pl_done(-1); return NULL; }
+	sleep(2);
+	FILE *f = fopen(PRELOAD_LIST, "r");
+	if (!f) { pl_done(0); return NULL; }
+	while (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		const char *b = strrchr(line, '/'); b = b ? b + 1 : line;
+		int ok = strncmp(line, PRELOAD_DIR, sizeof PRELOAD_DIR - 1) == 0 && !strstr(line, "..") && !strchr(line + sizeof PRELOAD_DIR - 1, '/');
+		for (const char *const *w = PRELOAD_OK; ok && *w; w++) if (!strcmp(b, *w)) { ok = 2; break; }
+		if (ok != 2) { if (line[0]) L("preload: %s refused (not one of ours in " PRELOAD_DIR ")", line); continue; }
+		if (pl_mapped(b)) { L("preload: %s already mapped (injected earlier) - skipped", b); continue; }
+		void *h = dlopen(line, RTLD_NOW);
+		if (h) { n++; L("preload: %s loaded", b); } else L("preload: %s FAILED: %s", b, dlerror());
+	}
+	fclose(f);
+	pl_done(n);
+	return NULL;
+}
+__attribute__((constructor)) static void ndg_preload_init(void)
+{
+	char exe[256] = ""; ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1);
+	if (el > 0) exe[el] = 0;
+	if (!strstr(exe, "/AppProjection") || access(PRELOAD_LIST, R_OK)) return;
+	unlink(PRELOAD_DONE);
+	pthread_t t;
+	if (pthread_create(&t, NULL, preload_thread, NULL) == 0) pthread_detach(t);
 }

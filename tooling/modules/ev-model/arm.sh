@@ -135,8 +135,11 @@ sed 's/^\(EV_AA_DBUS_ADDR=\).*/\1(verified session bus)/' "$CONF" >>"$L"
 echo "  SoC probe (what the shim will read): $(T 4 dbus-send --session --print-reply --reply-timeout=2000 --dest=com.lge.hkmc.avn.appfunc.appphev /PhevInterface com.lge.hkmc.avn.appfunc.appphev.phevinterface.get_bat_state 2>&1 | tr -s ' \n' ' ' | cut -c1-200)" >>"$L"
 
 : >>"$SLOG"; S0=$(wc -l <"$SLOG")
+# shared shim (carplay/_cpaac.sh cp_stage_preload): CarPlay's audio shim may load it at AppProjection start - wait for that
+aa_shim_preload_wait ev_aa_model.so && { P=$(pidof1 AppProjection); echo "  loaded by CarPlay's audio shim at AppProjection start (no inject)" >>"$L"; }
 if loaded "$P"; then
   sec "S2 shim already loaded in pid $P -> re-arm via control FIFO"
+  fifo_send reload   # it may have loaded before S1 wrote $CONF (preloaded by the CarPlay shim)
   fifo_send arm || { mark "STOP: shim mapped but $FIFO missing"; finish 5; }
   wait_log "arm: already armed|ARMED:|arm: REFUSED" 5
 else

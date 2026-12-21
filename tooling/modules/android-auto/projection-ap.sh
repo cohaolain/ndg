@@ -81,11 +81,31 @@ dhcp_up(){
 client_guard(){ command -v systemctl >/dev/null 2>&1 || return 0
   tmo 3 systemctl is-active wifi-connect.service >/dev/null 2>&1 || return 0
   tmo 10 systemctl stop wifi-connect.service >/dev/null 2>&1; echo "ap: stopped wifi-connect.service (a home-Wi-Fi client would take wlan0 back)"; }
+# PROJ_AP_WIDE (default 1): 802.11ac 80 MHz (VHT80, HT40 under it) instead of 20 MHz: about 4x the PHY rate for AA / CarPlay
+# video (after addioCable: p2p_go_ht40 / p2p_go_vht in the mode=2 config). If the AP does not come up that way it is started
+# again at 20 MHz in the same acquire (logged). 0 = always 20 MHz (as before).
+ap_wide(){ [ "${PJ_WIDE:-$(sed -n 's/^PROJ_AP_WIDE=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)}" != 0 ]; }
+# AA_NET_TUNE (default 1): socket buffer ceilings big enough for the native helper's 2 MB :5288 receive buffer, and the Wi-Fi
+# chip's channel-interference mitigation off (the AP's channel is fixed; chanim moves were followed by video stalls in
+# addioCable's traces). 0 = leave both alone.
+net_tune(){
+  [ "$(sed -n 's/^AA_NET_TUNE=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" = 0 ] && return 0
+  for _k in rmem_max wmem_max; do _v=$(cat /proc/sys/net/core/$_k 2>/dev/null); [ "${_v:-0}" -lt 4194304 ] && echo 4194304 > /proc/sys/net/core/$_k 2>/dev/null; done
+  if command -v wl >/dev/null 2>&1; then _cr=$(tmo 4 wl -i "$WLAN" chanim_mode 0 2>&1)
+  elif [ -x "${NDG_CODE:-/nonexistent}/bin/iap2bt" ]; then _cr=$(tmo 4 "$NDG_CODE/bin/iap2bt" wlcmd "$WLAN" chanim_mode 0 2>&1)
+  else _cr="no wl / iap2bt"; fi
+  echo "ap: net tune: rmem_max $(cat /proc/sys/net/core/rmem_max 2>/dev/null) wmem_max $(cat /proc/sys/net/core/wmem_max 2>/dev/null); chanim_mode 0: $(echo "$_cr" | tr '\n' ' ' | cut -c1-120)"
+}
 start_ap(){
-  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}; freq=$((5000 + ch * 5))
+  if ap_wide && start_ap1 "$@" 1; then return 0; fi
+  ap_wide && { echo "ap: 80 MHz start failed - retrying at 20 MHz (PROJ_AP_WIDE=0 skips the 80 MHz attempt)"; _k=$(cat "$ROOT/wpa.pid" 2>/dev/null); [ -n "$_k" ] && kill -9 "$_k" 2>/dev/null; sleep 0.5; }
+  start_ap1 "$@" 0
+}
+start_ap1(){
+  ssid=$1; psk=$2; ch=$3; bb=$4; hidden=${5:-0}; wide=${6:-0}; freq=$((5000 + ch * 5))
   [ -d "/sys/class/net/$WLAN" ] || { grep -qi bcmdhd /proc/modules 2>/dev/null || modprobe bcmdhd 2>/dev/null; n=0; while [ ! -d "/sys/class/net/$WLAN" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done; }
   [ -d "/sys/class/net/$WLAN" ] || { echo "no wlan0 device"; return 1; }
-  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$(ap_country)" >/dev/null 2>&1; tmo 4 wl -i "$WLAN" chanspec "$ch/20" >/dev/null 2>&1; }
+  command -v wl >/dev/null 2>&1 && { tmo 4 wl -i "$WLAN" country "$(ap_country)" >/dev/null 2>&1; [ "$wide" = 1 ] || tmo 4 wl -i "$WLAN" chanspec "$ch/20" >/dev/null 2>&1; }
   tmo 8 systemctl stop supplicantmanager.path supplicantmanager.service >/dev/null 2>&1
   client_guard
   _k=$(pidof wpa_supplicant 2>/dev/null); [ -n "$_k" ] && kill -9 $_k 2>/dev/null
@@ -98,9 +118,12 @@ start_ap(){
   ip addr flush dev "$WLAN" 2>/dev/null
   ip addr add "$IP/24" dev "$WLAN" 2>/dev/null || { echo "could not assign $IP to wlan0"; return 1; }
   mkdir -p "$ROOT/ctrl" "$ROOT/owners"
+  _wl=""; [ "$wide" = 1 ] && _wl="p2p_go_ht40=1
+p2p_go_vht=1"
   cat > "$ROOT/wpa.conf" <<EOF
 ctrl_interface=$ROOT/ctrl
 ap_scan=2
+$_wl
 max_num_sta=2
 network={
  ssid="$ssid"
@@ -123,7 +146,8 @@ EOF
     sleep 0.25; n=$((n+1))
   done
   grep -q AP-ENABLED "$ROOT/wpa.log" 2>/dev/null || { echo "wpa_supplicant did not report AP-ENABLED within 10 s: $(tail -n 4 "$ROOT/wpa.log" | tr '\n' ' ')"; return 1; }
-  echo "ap: AP-ENABLED (+$(el)s)"
+  echo "ap: AP-ENABLED (+$(el)s, $([ "$wide" = 1 ] && echo "80 MHz requested" || echo "20 MHz"))"
+  net_tune
   printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file %s/leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$WLAN" "$ROOT" "$IP" "$IP" > "$ROOT/udhcpd.conf"
   # udhcpd exits at once when $IP is missing from wlan0, and the car's own Wi-Fi client can flush it between
   # AP-ENABLED and here: the phone then joins the AP but never gets an address (WifiConnectStatus -11).

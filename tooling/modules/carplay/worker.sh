@@ -231,8 +231,10 @@ sec "CarPlay: launch iAP2 accessory worker"
   if [ "$SHIM" = 1 ]; then echo "source_version=950.7.1"; else echo "source_version="; fi
   echo "listen=00000000-DECA-FADE-DECA-DEAFDECACAFF:iAP2,EC884348-CD41-40A2-9727-575D50BF1FD3:CarPlay"
   # cold boot: the phone's Bluetooth reconnects before ListenSPP is registered and never opens iAP2 by itself, so the car
-  # opens it: 3 s after the phone's Bluetooth connects, and 20 s / 60 s after ListenSPP (each only if no session started)
-  echo "connect_after_bt=3"
+  # opens it: 1 s after the phone's Bluetooth connects (was 3 s; addioCable runs 1 s), and 20 s / 60 s after ListenSPP (each
+  # only if no session started). CP_CONNECT_AFTER_BT (seconds, 1-10) overrides.
+  _cab=$(sv CP_CONNECT_AFTER_BT); case "$_cab" in [1-9]|10) ;; *) _cab=1;; esac
+  echo "connect_after_bt=$_cab"
   echo "connect_early=20,60"
 } > "$CONF"
 chmod 600 "$CONF"
