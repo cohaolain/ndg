@@ -271,6 +271,10 @@ static const char *carword(const char *j){
   return (is_ax_json(j) && strstr(j,"\"CARFAM\":\"2D\"")) ? "Inster (AX, 2D)" : "untested 2D/3DL car (not an Inster; TRY_UNTESTED=1)"; }
 /* Inster (classic) frame -> the 3D-High frame AppNavi sends for the same content (canDBGen >= 2 branch). 0 = no translation.
    0x1E7's 3D-High twin (0x4E8) carries the turn direction in byte 3: the last 0x115 direction (g_3d_dir). */
+/* distance unit nibble in the classic 0x115 / 0x1E7 shape: 0 m, 1 km (+ tenth); 2 mi (+ tenth) and 4 yd (no tenth) exist only
+   on 3D-High clusters (thewillwilson, addioCable, from an IONIQ 5's own nav) and tx() sends them only translated (to3g) */
+static int unit_ok(unsigned u, unsigned tenth){ return u==0 || u==1 || u==2 || (u==4 && tenth==0); }
+static int unit_imp(unsigned u){ return u==2 || u==4; }
 #define SWN(x) ((uint8_t)((((x) >> 4) & 0x0F) | (((x) & 0x0F) << 4)))
 static uint8_t g_3d_dir = 0xFF;
 static uint16_t to3g(uint16_t id, const uint8_t c[8], uint8_t n[8]){
@@ -285,7 +289,7 @@ static uint16_t to3g(uint16_t id, const uint8_t c[8], uint8_t n[8]){
     if (c[0]==0x09){ n[6]=(uint8_t)((c[6]>>4)|0xF0); n[7]=(uint8_t)(c[7]<<4); return 0x4CC; }   /* route end */
     if (c[0]==0x02 || c[0]==0x08){ n[7]=0; return 0x4CC; }                                        /* no turn / no route */
     n[4]=c[5]; n[5]=c[4];                                                                         /* distance little-endian */
-    if (c[0]!=0x19 && c[0]!=0x0D && !(c[0]>=0x1F && c[0]<=0x21) && c[0]!=0x71 && setting_int("AA_TBT_FAR3D",0)==1){
+    if (c[0]!=0x19 && c[0]!=0x0D && !(c[0]>=0x1F && c[0]<=0x21) && c[0]!=0x71 && (c[6]>>4)<=1 && setting_int("AA_TBT_FAR3D",0)==1){   /* metric only */
       /* AA_TBT_FAR3D=1 (beckershoff 18249fe, from the IONIQ 5's own nav on fw 260128): far distance in 100 m steps,
          TYPE 00 00 FF <m/100> 00 F1 <tens of metres << 4>, no direction (550 m = 05 00 F1 50, 4.9 km = 31 00 F1 00). The
          default (0) is the km form F<unit> + tenths that the IONIQ 6 capture (fw 260319) showed, e.g. 1.7 km = 01 00 F1 70. */
@@ -293,7 +297,7 @@ static uint16_t to3g(uint16_t id, const uint8_t c[8], uint8_t n[8]){
                                   : (((unsigned long)c[4]<<8)|c[5]);
       unsigned long h = m/100UL; if (h>255UL) h=255UL;
       n[3]=0xFF; n[4]=(uint8_t)h; n[5]=0; n[6]=0xF1; n[7]=(uint8_t)(((m/10UL)%10UL)<<4); }
-    else if (c[6]>>4){ n[6]=(uint8_t)((c[6]>>4)|0xF0); n[7]=(uint8_t)(c[7]<<4); n[3]=0xFF; }          /* km */
+    else if (c[6]>>4){ n[6]=(uint8_t)((c[6]>>4)|0xF0); n[7]=(uint8_t)(c[7]<<4); n[3]=0xFF; }          /* km F1 / miles F2 / yards F4 */
     else { n[7]=0;
       if (c[0]==0x19 || c[0]==0x0D || (c[0]>=0x1F && c[0]<=0x21)) n[6]=0;                         /* near metres */
       else if (c[0]==0x71) n[6] = c[3]==0xFF ? 0xF0 : 0;
@@ -303,7 +307,11 @@ static uint16_t to3g(uint16_t id, const uint8_t c[8], uint8_t n[8]){
   case 0x123:
     if (!memcmp(c,BAR_IDLE,8)){ memcpy(n,BAR_NOLANE,8); return 0x640; }
     n[0]=c[1]; n[1]=c[0]; n[2]=SWN(c[2]); n[3]=(uint8_t)((c[3]>>6)|(c[3]<<4)); n[4]=c[5]; n[5]=c[4]; n[6]=0xFF; return 0x640;
-  case 0x1E7: n[0]=SWN(c[0]); n[3]=g_3d_dir; n[4]=c[5]; n[5]=c[4]; n[6]=(uint8_t)((((c[6]>>2)&3)<<4)|(c[6]>>4)|(c[6]<<6)); return 0x4E8;
+  case 0x1E7: n[0]=SWN(c[0]); n[3]=g_3d_dir; n[4]=c[5]; n[5]=c[4]; n[6]=(uint8_t)((((c[6]>>2)&3)<<4)|(c[6]>>4)|(c[6]<<6));
+    /* imperial (unit 2 mi / 4 yd in byte 0): byte 6 bits 4-5 = 1 instead of 2 (IONIQ 5 capture, thewillwilson: 60 metric,
+       50 imperial with the ETA clock; the remaining-time twin A0 -> 90 is inferred) */
+    if (unit_imp(c[0]>>4)) n[6]=(uint8_t)((n[6]&0xCF)|0x10);
+    return 0x4E8;
   case 0x227: n[3]=(uint8_t)(c[3]<<5); n[4]=(uint8_t)(c[4]>>5); return 0x0C7;                  /* status<<5, connector in b0-2 */
   case 0x558: { unsigned lo=c[6]&0x1F, x=(((unsigned)c[7]>>3)|(lo<<5))*8;
                 n[4]=c[4]; n[5]=(uint8_t)((c[6]>>5)|(c[5]<<3)); n[6]=(uint8_t)((x&0xFF)|(c[5]>>5)); n[7]=(uint8_t)lo; return 0x4ED; }
@@ -401,6 +409,11 @@ static void logf_(const char *fmt, ...){
 
 /* ------------------------------------------------------------------ policy checks */
 static int id_allowed(long id){ for (size_t i=0;i<sizeof ALLOWED_IDS/sizeof ALLOWED_IDS[0];i++) if (id==ALLOWED_IDS[i]) return 1; return 0; }
+/* 1 = this classic frame carries an imperial unit (only a 3D-High cluster knows it) */
+static int frame_imp(uint16_t id, const uint8_t d[8]){
+  if (id==ID_NAV) return d[0]!=0x03 && unit_imp(d[6]>>4);
+  if (id==ID_DEST) return memcmp(d,DEST_INVALID,8) && unit_imp(d[0]>>4);
+  return 0; }
 /* 0x507 / 0x3CA list frame (all FF handled by the caller) */
 static int list_ok(uint16_t id, const uint8_t d[8]){
   unsigned u1=d[0]>>4, t1=d[0]&0x0F, i1=((unsigned)d[2]<<8)|d[3], i2=((unsigned)d[4]<<8)|d[5], i3=((unsigned)d[6]<<8)|d[7];
@@ -418,9 +431,10 @@ static int payload_ok(uint16_t id, const uint8_t d[8], const char **why){
     *why="0x642 payload must be 00 00 FF FF FF FF 00 00 (turn, no picture) or FF FF FF FF FF FF 00 00 (cleared)"; return 0; }
   if (id==ID_HUDLIST){         /* only the shape nav-follow builds (one entry: u 00|FF dd dd ff ff ff ff, u = 00 m or T1 km) or all-FF */
     if (!memcmp(d,HUDLIST_CLEAR,8)) return 1;
-    int km = d[0]!=0;
-    if ((d[1] && d[1]!=0xFF) || d[4]!=0xFF || d[5]!=0xFF || d[6]!=0xFF || d[7]!=0xFF || (km && ((d[0]&0x0F)!=1 || (d[0]>>4)>9 || d[3] || d[2]>99))){
-      *why="0x63E payload must be 00 00|FF mm mm FF FF FF FF (metres; FF = destination), T1 00 kk 00 FF FF FF FF (km, T tenths) or all FF"; return 0; }
+    unsigned hu=d[0]&0x0F, ht=d[0]>>4;   /* unit nibble: 0 m, 1 km / 2 mi (+ T tenths, whole <= 99), 4 yd (no tenths) */
+    int bad = (hu==0 && ht) || (hu==4 && ht) || ((hu==1||hu==2) && (ht>9 || d[3] || d[2]>99)) || !(hu==0||hu==1||hu==2||hu==4);
+    if ((d[1] && d[1]!=0xFF) || d[4]!=0xFF || d[5]!=0xFF || d[6]!=0xFF || d[7]!=0xFF || bad){
+      *why="0x63E payload must be 00 00|FF mm mm FF FF FF FF (metres; FF = destination), T1|T2 00 kk 00 FF FF FF FF (km|mi, T tenths), 04 00|FF yy yy FF FF FF FF (yards) or all FF"; return 0; }
     return 1; }
   if (id==ID_ICON){ if (!memcmp(d,ICON_REQ,8)) return 1; *why="0x4CC payload must be 02 00 00 00 00 00 00 00"; return 0; }
   if (id==ID_CLUSTER){
@@ -431,7 +445,7 @@ static int payload_ok(uint16_t id, const uint8_t d[8], const char **why){
   if (id==ID_NAV){
     if (!memcmp(d,NAV_CLEAR,8) || !memcmp(d,NAV_NOTURN,8) || !memcmp(d,NAV_ROUTE_END,8) || !memcmp(d,NAV_ARRIVED,8)) return 1;
     if (d[0]==NAV_DEST_CODE){    /* 3D-High destination flag (tx() refuses it on other cars) */
-      if (d[1]||d[2]||d[3]||(d[6]&0x0F)||(d[6]>>4)>1||d[7]>9){ *why="0x115 destination flag 70 must be 70 00 00 00 hi lo unit<<4 tenth"; return 0; }
+      if (d[1]||d[2]||d[3]||(d[6]&0x0F)||(d[6]>>4)>1||d[7]>9){   /* metric only (its metre form has no unit field) */ *why="0x115 destination flag 70 must be 70 00 00 00 hi lo unit<<4 tenth"; return 0; }
       return 1; }
     /* MurzzZ near/far codes, the AppNavi near roundabout codes 20 (anticlockwise) / 21 (clockwise), arrival 71 */
     static const uint8_t T[]={0x0D,0x1F,0x19,0x20,0x21,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0xAD,0xAE,0x71}; int ok=0;   /* 49 = right U-turn far, 3D-High only (tx) */
@@ -441,7 +455,7 @@ static int payload_ok(uint16_t id, const uint8_t d[8], const char **why){
     if (d[0]==0x71 && d[3]!=0x00 && d[3]!=0xFF){ *why="0x115 arrival 71: direction 00 (near) or FF (far)"; return 0; }
     if (d[1]||d[2]){ *why="0x115 bytes 1,2 must be 0"; return 0; }
     if (!(d[3]==0x00||d[3]==0x06||d[3]==0x0C||d[3]==0x12||d[3]==0x1E||d[3]==0x24||d[3]==0x2A||d[3]==0xFF||(rb && d[3]==0x18))){ *why="0x115 direction not in table"; return 0; }
-    if (((d[6]&0x0F)!=0 && (d[6]&0x0F)!=0x0F) || d[6]>0x1F){ *why="0x115 byte 6 = unit<<4 (0 m / 1 km) | 0 or F"; return 0; }
+    if (((d[6]&0x0F)!=0 && (d[6]&0x0F)!=0x0F) || !unit_ok(d[6]>>4,d[7]&0x0F)){ *why="0x115 byte 6 = unit<<4 (0 m / 1 km; 3D-High: 2 mi / 4 yd, tenth 0) | 0 or F"; return 0; }
     if (((d[7]>>4)>9 && (d[7]>>4)!=0x0F) || (d[7]&0x0F)>9){ *why="0x115 byte 7 = bar level<<4 (0..9 or F) | tenth 0..9"; return 0; }
     return 1; }
   if (id==ID_BAR){
@@ -461,7 +475,7 @@ static int payload_ok(uint16_t id, const uint8_t d[8], const char **why){
     /* byte 6: 09 = ETA clock (HH:MM, MurzzZ), 0A = remaining time (H:MM to go; what AppNavi sends on THIS car);
        byte 3: AppNavi repeats the 0x115 direction (00 / FF / 7.5 deg steps) */
     int dir = d[3]==0x00||d[3]==0x06||d[3]==0x0C||d[3]==0x12||d[3]==0x18||d[3]==0x1E||d[3]==0x24||d[3]==0x2A||d[3]==0xFF;
-    if (d[0]>0x1F || (d[0]&0x0F)>9 || !(d[6]==0x09||d[6]==0x0A) || d[1]>(d[6]==0x09?23:99) || d[2]>59 || !dir || d[7]){ *why="0x1E7 must be [unit<<4|tenth] HH MM DIR dist_hi dist_lo 09|0A 00"; return 0; }
+    if (!unit_ok(d[0]>>4,d[0]&0x0F) || (d[0]&0x0F)>9 || !(d[6]==0x09||d[6]==0x0A) || d[1]>(d[6]==0x09?23:99) || d[2]>59 || !dir || d[7]){ *why="0x1E7 must be [unit<<4|tenth] HH MM DIR dist_hi dist_lo 09|0A 00 (unit 0 m / 1 km; 3D-High: 2 mi / 4 yd)"; return 0; }
     return 1; }
   if (id==ID_LIST1 || id==ID_LIST2){
     /* AppNavi 2D TBT list: 0x507 = [unit1<<4|tenth1] [tenth2<<4|tenth3] int1 int2 int3 (BE), 0x3CA = [unit1<<4|tenth1]
@@ -985,6 +999,7 @@ static int tx(uint16_t id, const uint8_t d[8], const char *what, int need_il){
     char tw[700]; snprintf(tw,sizeof tw,"%s | %s",need_il?"data fresh, 2D, moving allowed":"[exempt cancel]",il.why); snprintf(il.why,sizeof il.why,"%s",tw); }
   else if (need_il && !il.ok){ logf_("REFUSED id=0x%03X [%s] %s: NOT PARKED/DATA: %s",id,hx,what,il.why); write_status(il.why); return 4; }
   if (inster_id(id) && !il.inster && !t3){ logf_("REFUSED id=0x%03X [%s] %s: Inster-only frame and ndg_canrx does not report %s",id,hx,what,il.fam2d?"CARCODE AX (a 2D car that is not an Inster; TRY_UNTESTED=1 lets its owner try)":"CARFAM 2D + CARCODE AX"); write_status(il.why); return 3; }
+  if (frame_imp(id,d) && !(t3 && il.car3d && !cls)){ logf_("REFUSED id=0x%03X [%s] %s: imperial distance unit (2 mi / 4 yd) is a 3D-High encoding (translated frames only); this cluster's imperial code is not known",id,hx,what); return 3; }
   if (il.car3d && !cls && id==ID_LIST2){ logf_("3D-THEORY 0x3CA [%s] %s: not sent on 3D-High (AppNavi's canDBGen>=2 branch sends the list as one 0x63E, from 0x507)",hx,what); return 0; }
   rate_wait(id);
   { int k=idx_of(id); if (k>=0) last_id[k]=mono_ms(); }
@@ -1219,14 +1234,40 @@ static int aa_arrow(const aanav_t *n, int rb_on, int appnavi, arrow_t *a){
   if (appnavi) a->tn = cw ? 0x21 : 0x20;     /* AppNavi's near roundabout codes (21 clockwise / 20 anticlockwise) */
   snprintf(a->name,sizeof a->name,"roundabout (%s) %d deg -> %s",cw?"clockwise":"anti-clockwise",n->angle,RB_NAME[k]);
   return 1; }
-/* the phone's displayed distance (what Maps shows) -> cluster whole/unit/tenth; 0 = not usable */
-static int phone_disp(const aanav_t *n, unsigned long *whole, unsigned *unit, unsigned *tenth){
+/* the phone's displayed distance (what Maps shows) -> cluster whole/unit/tenth; 0 = not usable. imp = 1: the cluster shows
+   imperial (3D-High unit nibbles 2 miles + tenth, 4 yards; feet have no known code -> yards); 0 = metric only */
+static int phone_disp(const aanav_t *n, int imp, unsigned long *whole, unsigned *unit, unsigned *tenth){
   long e=n->disp_e3; if (e<0) return 0;
+  if (imp) switch (n->disp_unit){
+    case 4: *whole=(unsigned long)(e+500)/1000; *unit=2; *tenth=0; return *whole<=999;               /* miles */
+    case 5: *whole=(unsigned long)e/1000; *unit=2; *tenth=(unsigned)((e/100)%10); return *whole<=999; /* miles, one decimal */
+    case 6: *whole=(unsigned long)(e+1500)/3000; *unit=4; *tenth=0; return *whole<=9999;             /* feet -> yards */
+    case 7: *whole=(unsigned long)(e+500)/1000; *unit=4; *tenth=0; return *whole<=9999;              /* yards */
+    default: return 0; }                                                                             /* metric phone: own */
   switch (n->disp_unit){
     case 1: *whole=(unsigned long)(e+500)/1000; *unit=0; *tenth=0; return *whole<=9999;              /* metres */
     case 2: *whole=(unsigned long)(e+500)/1000; *unit=1; *tenth=0; return *whole<=999;               /* km */
     case 3: *whole=(unsigned long)e/1000; *unit=1; *tenth=(unsigned)((e/100)%10); return *whole<=999; /* km, one decimal */
     default: return 0; } }                                                                           /* miles/feet/yards: own */
+/* metres -> imperial display (addioCable's magnitude rule): yards below ~0.2 mi (322 m), else miles + tenths (<= 999.9) */
+#define YARDS_BELOW_M 322
+static void imp_disp(unsigned long m, unsigned long *whole, unsigned *unit, unsigned *tenth){
+  if (m<YARDS_BELOW_M){ *unit=4; *whole=(m*10000UL+4572UL)/9144UL; *tenth=0; return; }
+  unsigned long t=(m*100UL+8046UL)/16093UL;     /* tenths of a mile (160.9344 m) */
+  *unit=2; *whole=t/10; *tenth=(unsigned)(t%10); if (*whole>999){ *whole=999; *tenth=9; } }
+/* the distance as the cluster shows it, for the log: "1.2 mi", "270 yd", "1.3 km", "80 m" */
+static void disp_str(char *o, size_t on, unsigned long whole, unsigned unit, unsigned tenth){
+  if (unit==1) snprintf(o,on,"%lu.%u km",whole,tenth); else if (unit==2) snprintf(o,on,"%lu.%u mi",whole,tenth);
+  else if (unit==4) snprintf(o,on,"%lu yd",whole); else snprintf(o,on,"%lu m",whole); }
+/* AA_TBT_UNITS (read live): 0 = follow the phone (its display unit: 4..7 imperial, 1..3 metric; a record without one keeps
+   the last system seen), 1 = metric, 2 = imperial. 1 = imperial wanted (the caller decides whether this cluster can show it) */
+static int g_phone_imp = 0;
+static int units_imperial(const aanav_t *n){
+  int u=setting_int("AA_TBT_UNITS",0);
+  if (n->disp_unit>=4) g_phone_imp=1; else if (n->disp_unit>=1) g_phone_imp=0;
+  if (u==1) return 0;
+  if (u==2) return 1;
+  return g_phone_imp; }
 /* metres -> km display (unit 1, whole km, one decimal), capped at 999.9 */
 static void km_disp(unsigned long m, unsigned long *whole, unsigned *unit, unsigned *tenth){
   *unit=1; *whole=m/1000; *tenth=(unsigned)((m%1000)/100); if (*whole>999){ *whole=999; *tenth=9; } }
@@ -1372,10 +1413,11 @@ static int lane_build3(const char *ls, uint8_t p[LANE_TP_N], char *desc, const c
     if (combo && dl+1<0xA0) snprintf(desc+dl,0xA0-dl," (two-arrow lane shown with one arrow)"); }
   return lane_tp_ok(p,why); }
 /* per-step distance smoothing: decreases at once, big jumps (re-route) at once, small increases only after SMOOTH_UP_MS */
-typedef struct { int have, mv, angle, near, dvalid; char road[100]; long h, up_since; unsigned long dw; unsigned du, dt; long t_ref, bar_ref; } smooth_t;
+typedef struct { int have, mv, angle, near, dvalid, dimp; char road[100]; long h, up_since; unsigned long dw; unsigned du, dt; long t_ref, bar_ref; } smooth_t;
 /* 0x1E7 with the phone's local ETA (HH:MM). Destination units switch at 1000 m (MurzzZ s7). */
-static void dest_frame_hm(unsigned long dm, int hh, int mm, uint8_t f[8]){
+static void dest_frame_hm(unsigned long dm, int imp, int hh, int mm, uint8_t f[8]){
   memset(f,0,8); unsigned long unit = dm>=1000, whole = unit ? dm/1000 : dm, tenth = unit ? (dm%1000)/100 : 0;
+  if (imp){ unsigned u, t; imp_disp(dm,&whole,&u,&t); unit=u; tenth=t; }   /* 3D-High imperial: yards / miles + tenth */
   if (whole>65535){ whole=65535; tenth=9; }
   f[0]=(uint8_t)((unit<<4)|tenth); f[1]=(uint8_t)hh; f[2]=(uint8_t)mm; f[4]=(uint8_t)((whole>>8)&0xFF); f[5]=(uint8_t)(whole&0xFF); f[6]=0x09; }
 /* phone text (UTF-8) -> 0x49B payload: F0 / F4 00 + UTF-16LE (surrogate pairs kept whole) + 00 00, total <= 80 B */
@@ -1603,6 +1645,7 @@ static int nav_follow(int for_s){
   uint8_t list_icon=0;                             /* item 1 icon: the far code of the arrow shown */
   long w_lanes=0;                                  /* wall time of our last lane strip (overwrite check) */
   int lp_log=0, lo_log=0;                          /* AA_TBT_NATIVE_LANES=0: re-sends over another app's lane point / strip */
+  int units_mode=-1, units_2d_log=0;               /* AA_TBT_UNITS: metric / imperial on the cluster (logged on change) */
   /* 3D-High (Oldcustard): route state, destination / arrival, HUD list + 09 reset, TBT card, 0x4DF */
   long t_rs=-100000, w_rs=0, dest_last=-1, t_dest=0, t_rst=0, t_card=0; int rs_over_log=0, rst=0, rst_off=0;
   uint8_t lhud[8]; memset(lhud,0,8); uint8_t lcard[84]; int lcardn=0, card_stage=0, card_off=0, rstart_sent=0, fam_log=-1;
@@ -1647,6 +1690,16 @@ static int nav_follow(int for_s){
                    rs_over?"RE-ASSERT: another app cleared it":re?"re-assert":"ACTIVE");
           if (!rs_frame(1,wr,1)){ t_rs=cyc; w_rs=wall_ms(); } } }
       int appnavi = setting_int("AA_TBT_APPNAVI",1)!=0;
+      /* distance units (AA_TBT_UNITS): imperial only on a 3D-High cluster (unit nibbles 2 mi / 4 yd, thewillwilson's IONIQ 5
+         decode in addioCable); the 2D / 3D-Low cluster's imperial code is not known, so it stays metric */
+      int impw = units_imperial(&n), imp = impw && g_fam3d;
+      if (impw && !g_fam3d && !units_2d_log){ units_2d_log=1;
+        logf_("nav-follow: imperial units wanted (AA_TBT_UNITS=%d, phone unit %d) but not supported on this cluster yet (%s): distances stay metric",
+              setting_int("AA_TBT_UNITS",0),n.disp_unit,g_cls3d?"AA_TBT_FORCE_CLASSIC=1":"2D / 3D-Low: imperial code unknown"); }
+      if (imp!=units_mode && (units_mode>=0 || imp)){ units_mode=imp;
+        logf_("nav-follow: cluster distances %s (AA_TBT_UNITS=%d, phone unit %d)",imp?"imperial: miles + tenths, yards below 0.2 mi (3D-High unit 2 / 4; near turns and the destination flag stay metres)":"metric",
+              setting_int("AA_TBT_UNITS",0),n.disp_unit); }
+      if (units_mode<0) units_mode=imp;
       int rb_on = setting_int("AA_TBT_ROUNDABOUT",1)!=0;
       /* payload.sh's HU CAN-TX listener alive (heartbeat <= 5 s old): overwrites are seen -> frames on change only;
          else AA_TBT_REFRESH_S (default 2 s) keep-alive as the fallback */
@@ -1686,16 +1739,18 @@ static int nav_follow(int for_s){
           if (!sm.near){ if (sm.h<600){ sm.near=1; sm.t_ref=cyc; sm.bar_ref=sm.h; } }
           else if (sm.h>799){ sm.near=0; sm.t_ref=cyc; } }
         unsigned long dw; unsigned du=0, dtn=0; const char *src;
+        /* imperial only in the far form: the near 0x4CC (and the destination flag 70) has no unit field and stays in metres */
+        int dimp = imp && !sm.near && ar.tf!=NAV_DEST_CODE;
         if (sm.h!=r){
-          if (sm.dvalid){ dw=sm.dw; du=sm.du; dtn=sm.dt; src="held: small increase"; }
-          else { if (sm.h<=900) dw=(unsigned long)sm.h; else km_disp((unsigned long)sm.h,&dw,&du,&dtn); src="held: small increase"; sm.du=du; sm.dt=dtn; sm.dvalid=1; } }
-        else if (phone_disp(&n,&dw,&du,&dtn)){ src="as Maps shows it"; sm.du=du; sm.dt=dtn; sm.dvalid=1; }
-        else { if (sm.h<=900){ dw=(unsigned long)sm.h; du=0; dtn=0; } else km_disp((unsigned long)sm.h,&dw,&du,&dtn); src="own rounding"; sm.du=du; sm.dt=dtn; sm.dvalid=1; }
-        sm.dw=dw;
+          if (sm.dvalid && sm.dimp==dimp){ dw=sm.dw; du=sm.du; dtn=sm.dt; src="held: small increase"; }
+          else { if (dimp) imp_disp((unsigned long)sm.h,&dw,&du,&dtn); else if (sm.h<=900) dw=(unsigned long)sm.h; else km_disp((unsigned long)sm.h,&dw,&du,&dtn); src="held: small increase"; sm.du=du; sm.dt=dtn; sm.dvalid=1; } }
+        else if (phone_disp(&n,dimp,&dw,&du,&dtn)){ src="as Maps shows it"; sm.du=du; sm.dt=dtn; sm.dvalid=1; }
+        else { if (dimp) imp_disp((unsigned long)sm.h,&dw,&du,&dtn); else if (sm.h<=900){ dw=(unsigned long)sm.h; du=0; dtn=0; } else km_disp((unsigned long)sm.h,&dw,&du,&dtn); src="own rounding"; sm.du=du; sm.dt=dtn; sm.dvalid=1; }
+        sm.dw=dw; sm.dimp=dimp;
         unsigned bar=bar_level(sm.h,sm.bar_ref);
         follow_frames(&ar,sm.near,bar,dw,du,dtn,appnavi,f115,f123);
         list_icon=ar.tf;
-        char shown[24], bs[24]=""; if (du) snprintf(shown,sizeof shown,"%lu.%u km",dw,dtn); else snprintf(shown,sizeof shown,"%lu m",dw);
+        char shown[24], bs[24]=""; disp_str(shown,sizeof shown,dw,du,dtn);
         if (sm.near) snprintf(bs,sizeof bs,", bar %u/9",bar);
         snprintf(w,sizeof w,"nav-follow %s %ld m, shows %s (%s; %s%s; AA type %d)",ar.name,r,shown,src,sm.near?"near":"far",bs,n.mv);
         held.ok=1; held.mv=n.mv; held.a=ar; holdlog=0; arrow_up=1; t_arrow=cyc; show_arrow=1; }
@@ -1812,14 +1867,15 @@ static int nav_follow(int for_s){
       else {
         int hh=n.eta_hh, mm=n.eta_mm;
         if (hh<0){ time_t t=(time_t)(wall_ms()/1000+n.eta_s); struct tm tm; localtime_r(&t,&tm); hh=tm.tm_hour; mm=tm.tm_min; }
-        uint8_t fd[8]; dest_frame_hm((unsigned long)n.dest_m,hh,mm,fd);
+        uint8_t fd[8]; dest_frame_hm((unsigned long)n.dest_m,imp,hh,mm,fd);
         int remain = setting_int("AA_TBT_ETA",2)==2 && n.eta_s>=0 && n.eta_s<100*3600L;   /* AppNavi on this car: remaining time */
         if (remain){ fd[1]=(uint8_t)(n.eta_s/3600); fd[2]=(uint8_t)((n.eta_s%3600)/60); fd[6]=0x0A; }
         if (appnavi){ uint8_t d3=l115[3]; if (d3!=0xFF && (!memcmp(l115,NAV_NOTURN,8) || !memcmp(l115,NAV_CLEAR,8))) d3=0; fd[3]=d3; }   /* AppNavi repeats the turn direction */
         int over7=0; if (l1E7[0] && ov(ID_DEST,l1E7,w1E7,hb,hsnd)){ over7=1; over_stat(2,hb,hsnd); }
         if (memcmp(fd,l1E7,8) || over7 || (refresh_ms>0 && cyc-t1E7>=(refresh_ms>3000?refresh_ms:3000))){ char wd[120];
-          if (remain) snprintf(wd,sizeof wd,"nav-follow destination %ld m, %d:%02d to go (remaining-time mode, as AppNavi)",n.dest_m,fd[1],fd[2]);
-          else snprintf(wd,sizeof wd,"nav-follow destination %ld m ETA %02d:%02d",n.dest_m,hh,mm);
+          char dsh[32]=""; if (imp){ char t[24]; disp_str(t,sizeof t,((unsigned long)fd[4]<<8)|fd[5],fd[0]>>4,fd[0]&0x0F); snprintf(dsh,sizeof dsh," (shows %s)",t); }
+          if (remain) snprintf(wd,sizeof wd,"nav-follow destination %ld m%s, %d:%02d to go (remaining-time mode, as AppNavi)",n.dest_m,dsh,fd[1],fd[2]);
+          else snprintf(wd,sizeof wd,"nav-follow destination %ld m%s ETA %02d:%02d",n.dest_m,dsh,hh,mm);
           if (!tx(ID_DEST,fd,wd,1)){ memcpy(l1E7,fd,8); w1E7=wall_ms(); t1E7=cyc; } } }
       /* street text: classic = while an arrow is shown; AppNavi mode = only in the near phase (cleared with an empty F0 after) */
       int textok = showing && !textoff, street_now = arrow_up && (!appnavi || sm.near);
@@ -1892,9 +1948,9 @@ static int nav_follow(int for_s){
          arrow's distance as shown (metres, or T1 + whole km), entries 2/3 ff ff; all-FF when the manoeuvre is passed */
       if (hud && showing){
         uint8_t fl[8]; int want=0; char wl[160];
-        if (has){ memset(fl,0xFF,8); fl[0]=(uint8_t)(sm.du?((sm.dt<<4)|1):0); fl[1]=(uint8_t)(ar.tf==NAV_DEST_CODE?0xFF:0); fl[2]=(uint8_t)(sm.dw&0xFF); fl[3]=(uint8_t)((sm.dw>>8)&0xFF); want=1;
-          if (sm.du) snprintf(wl,sizeof wl,"nav-follow TBT list 0x63E (this manoeuvre %lu.%u km, none after; AppNavi list shape)",sm.dw,sm.dt);
-          else snprintf(wl,sizeof wl,"nav-follow TBT list 0x63E (this manoeuvre %lu m, none after; AppNavi list shape)",sm.dw); }
+        if (has){ memset(fl,0xFF,8); fl[0]=(uint8_t)((sm.dt<<4)|sm.du); fl[1]=(uint8_t)(ar.tf==NAV_DEST_CODE?0xFF:0); fl[2]=(uint8_t)(sm.dw&0xFF); fl[3]=(uint8_t)((sm.dw>>8)&0xFF); want=1;
+          char lsh[24]; disp_str(lsh,sizeof lsh,sm.dw,sm.du,sm.dt);
+          snprintf(wl,sizeof wl,"nav-follow TBT list 0x63E (this manoeuvre %s, none after; AppNavi list shape)",lsh); }
         else if (rst && g_hudlist_on){ memcpy(fl,HUDLIST_CLEAR,8); want=1; snprintf(wl,sizeof wl,"nav-follow TBT list cleared (0x63E all-FF, manoeuvre passed, as AppNavi)"); }
         if (want && memcmp(fl,lhud,8) && !tx(ID_HUDLIST,fl,wl,1)){ memcpy(lhud,fl,8); g_hudlist_on = memcmp(fl,HUDLIST_CLEAR,8)!=0; }
         if (!has && rst && g_pat_on && !tx(ID_PATTERN,PAT_CLEAR,"nav-follow junction pattern cleared (0x642 all-FF, manoeuvre passed, as AppNavi)",1)) g_pat_on=0; }

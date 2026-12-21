@@ -143,6 +143,12 @@ printf 'TRY_UNTESTED=1\nTRY_3D_CAN=1\nAA_TBT_FAR3D=1\n' > "$T/far3d.conf"
 rc=$(NDG_SETTINGS=$T/far3d.conf run parked_i5 send 0x115 43 00 00 0C 02 26 00 00); grep -q 'DRYRUN.*ay=\[04 CC 08 43 00 00 FF 05 00 F1 50\]' "$T/out" && ok "AA_TBT_FAR3D=1: far right 550 m -> 0x4CC 43 00 00 FF 05 00 F1 50" || ko "far3d 550 rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 rc=$(NDG_SETTINGS=$T/far3d.conf run parked_i5 send 0x115 46 00 00 24 00 04 10 09); grep -q 'DRYRUN.*ay=\[04 CC 08 46 00 00 FF 31 00 F1 00\]' "$T/out" && ok "AA_TBT_FAR3D=1: far left 4.9 km -> 0x4CC .. FF 31 00 F1 00" || ko "far3d 4.9 rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
 rc=$(NDG_SETTINGS=$T/far3d.conf run parked_i5 send 0x115 0D 00 00 0C 00 64 00 00); grep -q 'DRYRUN.*ay=\[04 CC 08 0D 00 00 0C 64 00 00 00\]' "$T/out" && ok "AA_TBT_FAR3D=1: near 100 m unchanged (LE metres)" || ko "far3d near rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+# imperial units (3D-High unit nibbles 2 mi / 4 yd, thewillwilson's IONIQ 5 decode in addioCable): made-up distances
+rc=$(run parked_i5 send 0x115 43 00 00 FF 00 01 2F F2); grep -q 'DRYRUN.*ay=\[04 CC 08 43 00 00 FF 01 00 F2 20\]' "$T/out" && ok "3D-High: 0x115 far 1.2 mi (unit 2) -> 0x4CC .. FF 01 00 F2 20" || ko "3d 115 mi rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+rc=$(run parked_i5 send 0x1E7 40 0C 1E 00 01 0E 09 00); grep -q 'DRYRUN.*ay=\[04 E8 08 04 0C 1E FF 0E 01 50 00\]' "$T/out" && ok "3D-High: 0x1E7 270 yd (unit 4) -> 0x4E8 byte 0 04, LE 0E 01, byte 6 50 (imperial; 60 metric)" || ko "3d 1E7 yd rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+rc=$(NDG_SETTINGS=$T/far3d.conf run parked_i5 send 0x115 43 00 00 FF 00 01 2F F2); grep -q 'DRYRUN.*ay=\[04 CC 08 43 00 00 FF 01 00 F2 20\]' "$T/out" && ok "AA_TBT_FAR3D=1 leaves an imperial far distance alone (100 m steps are metric)" || ko "far3d mi rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY' "$T/out")"
+rc=$(run parked send 0x115 43 00 00 FF 00 01 2F F2); [ "$rc" = 3 ] && ! grep -q DRYRUN "$T/out" && grep -q 'imperial distance unit' "$T/out" && ok "Inster: 0x115 with a miles unit refused (rc 3: the 2D cluster's imperial code is unknown)" || ko "2d 115 mi rc=$rc $(cat "$T/out")"
+rc=$(run parked_i5 send 0x115 43 00 00 FF 00 01 3F F2); [ "$rc" = 8 ] && ok "0x115 unit 3 refused (rc 8: only 0 m / 1 km / 2 mi / 4 yd)" || ko "115 unit3 rc=$rc"
 # AA_TBT_FORCE_CLASSIC=1 (beckershoff e8e5a55, diagnostic): classic IDs untranslated on 3D-High; the precond relay stays 0x0C7-translated
 printf 'TRY_UNTESTED=1\nTRY_3D_CAN=1\nAA_TBT_FORCE_CLASSIC=1\n' > "$T/cls.conf"
 rc=$(NDG_SETTINGS=$T/cls.conf run parked_i5 send 0x115 0D 00 00 0C 00 64 00 00); grep -q 'DRYRUN.*ay=\[01 15 08 0D 00 00 0C 00 64 00 00\]' "$T/out" && grep -q '3D-CLASSIC 0x115' "$T/out" && ok "AA_TBT_FORCE_CLASSIC=1: 0x115 sent as is on 3D-High" || ko "cls 115 rc=$rc $(grep -E 'DRYRUN|REFUSED|THEORY|CLASSIC' "$T/out")"
@@ -458,6 +464,27 @@ cx '{"mv":23,"distance_m":8316,"disp_e3":8000,"disp_unit":2}' '01 15 08 AE 00 00
 cx '{"mv":8,"distance_m":1327,"disp_e3":800,"disp_unit":5}' '01 15 08 43 00 00 0C 00 01 10 03' "phone in miles -> own metric rounding of the metres (1.3 km)"
 grep -q 'nav-follow: destination page: no destination distance + ETA from the phone (dest_m -1' "$T/out" && grep -q 'AA_TBT_VER16' "$T/out" && ok "no destination from the phone -> logged once why the 2nd cluster page is blank" || ko "dest log $(grep destination "$T/out")"
 [ "$(grep -c 'destination page' "$T/out")" = 1 ] && ok "  (logged once per guidance, not every cycle)" || ko "dest log count $(grep -c 'destination page' "$T/out")"
+cx '{"mv":8,"distance_m":1327,"disp_e3":800,"disp_unit":5}' '01 15 08 43 00 00 0C 00 01 10 03' "phone in miles (2D cluster) -> metric 1.3 km, again"
+grep -q 'imperial units wanted (AA_TBT_UNITS=0, phone unit 5) but not supported on this cluster yet (2D' "$T/out" && ok "  + 2D cluster: logged that imperial is not supported there yet" || ko "2d imp log $(grep -i imperial "$T/out")"
+printf 'AA_CLUSTER_TBT=1\nAA_TBT_UNITS=2\n' > "$ST"
+cx '{"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3}' '01 15 08 43 00 00 0C 00 01 10 03' "AA_TBT_UNITS=2 on a 2D cluster -> still metric (1.3 km)"
+# 3D-High imperial (AA_TBT_UNITS, AppNavi layout): made-up distances; the near 0x4CC form has no unit field and stays metres
+U3='AA_CLUSTER_TBT=1\nTRY_UNTESTED=1\nTRY_3D_CAN=1\nAA_TBT_APPNAVI=1\nAA_TBT_ETA=1\n'
+cx3(){ echo "$1" > "$OV"; sleep 0.5; fol moving_i5 nav-follow --for 1 >/dev/null; grep -q "ay=\[$2\]" "$T/out" && ok "$3" || ko "$3: $(grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"; }
+printf "$U3" > "$ST"
+cx3 '{"mv":8,"distance_m":1931,"disp_e3":1200,"disp_unit":5,"dest_m":1931,"eta_hhmm":"12:30"}' '04 CC 08 43 00 00 FF 01 00 F2 20' "3D-High, phone in miles: far right '1.2 mi' -> 0x4CC .. FF 01 00 F2 20 (unit 2, tenth 2)"
+grep -q 'shows 1.2 mi (as Maps shows it' "$T/out" && grep -q 'cluster distances imperial' "$T/out" && ok "  + logged in miles, imperial mode logged" || ko "3d mi log $(grep -E 'shows|imperial' "$T/out" | head -3)"
+grep -q 'ay=\[04 E8 08 22 0C 1E FF 01 00 50 00\]' "$T/out" && ok "  + destination 1931 m -> 0x4E8 22 .. 01 00 50 (1.2 mi, byte 6 50 imperial)" || ko "3d dest mi $(grep -o 'ay=\[04 E8[0-9A-F ]*\]' "$T/out" | sort -u)"
+cx3 '{"mv":8,"distance_m":650,"disp_e3":711000,"disp_unit":7,"dest_m":247,"eta_hhmm":"12:30"}' '04 CC 08 43 00 00 FF C7 02 F4 00' "3D-High, phone in yards: far '711 yd' -> 0x4CC .. FF C7 02 F4 00 (unit 4)"
+grep -q 'ay=\[04 E8 08 04 0C 1E FF 0E 01 50 00\]' "$T/out" && grep -q 'destination 247 m (shows 270 yd)' "$T/out" && ok "  + destination 247 m (below 0.2 mi) -> 270 yd: 0x4E8 04 .. 0E 01 50" || ko "3d dest yd $(grep -o 'ay=\[04 E8[0-9A-F ]*\]' "$T/out" | sort -u)"
+cx3 '{"mv":8,"distance_m":150,"disp_e3":160000,"disp_unit":7}' '04 CC 08 0D 00 00 0C 96 00 00 00' "3D-High imperial, near turn 150 m ('160 yd') -> near 0x4CC in metres (96 00, no unit field)"
+cx3 '{"mv":8,"distance_m":1931,"disp_e3":1900,"disp_unit":3}' '04 CC 08 43 00 00 FF 01 00 F1 90' "3D-High, phone metric (1.9 km), AA_TBT_UNITS=0 -> metric as before (F1 90)"
+printf "${U3}AA_TBT_UNITS=2\n" > "$ST"
+cx3 '{"mv":8,"distance_m":1931,"disp_e3":1900,"disp_unit":3}' '04 CC 08 43 00 00 FF 01 00 F2 20' "AA_TBT_UNITS=2, phone metric: own imperial rounding 1931 m -> 1.2 mi"
+printf "${U3}AA_TBT_UNITS=1\n" > "$ST"
+cx3 '{"mv":8,"distance_m":1931,"disp_e3":1200,"disp_unit":5,"dest_m":1931,"eta_hhmm":"12:30"}' '04 CC 08 43 00 00 FF 01 00 F1 90' "AA_TBT_UNITS=1, phone in miles: forced metric 1.9 km -> F1 90"
+grep -q 'ay=\[04 E8 08 91 0C 1E FF 01 00 60 00\]' "$T/out" && ok "  + destination metric: 0x4E8 91 .. 01 00 60" || ko "3d dest km $(grep -o 'ay=\[04 E8[0-9A-F ]*\]' "$T/out" | sort -u)"
+printf 'AA_CLUSTER_TBT=1\n' > "$ST"
 # AAP 1.6 record (rich 0x8006/0x8007): display string "1.3" km, final destination 42 km ETA 12:30 + its name, a charging stop before it
 R16='"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3,"dest_m":42000,"eta_hhmm":"12:30","eta_s":2700,"dest_name":"Home","ndest":2,"next_m":12000,"dests":"IONITY North | Home","wps":"12000/12:00/900;42000/12:30/2700","fmt":2'
 cx "{$R16}" '01 E7 08 10 00 2D 00 00 2A 0A 00' "AAP 1.6: destination 42 km, 45 min to go -> 0x1E7 10 00 2D 00 00 2A 0A 00 (remaining-time mode 0A, what AppNavi sends on this car)"
