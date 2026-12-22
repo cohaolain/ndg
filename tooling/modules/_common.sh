@@ -24,6 +24,11 @@ mkdir -p "$OUT" 2>/dev/null; L="$OUT/log.txt"
 # privacy filter (ndg_scrub / ndg_scrub_cp / ndg_hash / ndg_raw): anything that can carry an identifier goes through it
 . "$NDG_MODS/_privacy.sh" 2>/dev/null || { ndg_raw(){ return 1; }; ndg_scrub(){ cat >/dev/null; echo "(not logged: privacy filter missing)"; }; ndg_scrub_cp(){ return 1; }; ndg_scrub_tree(){ return 0; }; ndg_hash(){ echo "id#?"; }; }
 ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
+# Drop a long-lived background watcher below the UI / audio / AppProjection on this 2-CPU unit: our shell poll loops
+# (grep over /proc every few seconds) were among the top CPU users while a drive ran (sysmon 2026-12-22), and at nice 0
+# they compete on equal footing with the head unit's own apps. renice/ionice to idle so we only run when a core is free;
+# this changes scheduling only, never what the watcher does or how often. Guarded: busybox may lack either applet.
+ndg_lopri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:-15}" -p $$ >/dev/null 2>&1; command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1; }
 # car busybox has NO `timeout` applet -> shell-watchdog fallback so T actually caps (a no-op would let a
 # blocking call hang the whole module/payload). See payload.sh for the rationale.
 if command -v timeout >/dev/null 2>&1; then T(){ _t=$1; shift; timeout "$_t" "$@"; }

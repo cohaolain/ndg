@@ -933,9 +933,11 @@ fi   # RECON_RUN
 
 # ============================================================ 8b. TELEMETRY CHECK (read-only; hub Telemetry page)
 # Counts mentions of SINON/NDG/our tools in every log the car can upload (DLT -> Standard_Log.zip, VCRM spool, crash, audit).
-# Starts 60 s after the payload, in the background, so it never competes with start-up / AA (it is cached, niced,
-# time-limited to 150 s and single-instance itself).
-[ "$SUBRUN" != 1 ] && dbg && { ( sleep 60; sh "$CODE/modules/recon/telemetry-scan.sh" ) >/dev/null 2>&1 </dev/null & echo "telemetry scan scheduled in 60 s -> /tmp/.ndg_telemetry.json" >>"$L"; }
+# ON DEMAND ONLY: tap the hub Telemetry page to run it. It greps ~500 MB of DLT on the eMMC and, even niced, its first run
+# spent its whole 150 s budget pegging a core on this 2-CPU unit during a drive (sysmon 2026-12-22). It is NOT worth running
+# at every plug: set TELEMETRY_AUTO=1 (needs DEBUG_TOOLS=1) to opt back into the old 60-s-after-plug background run.
+[ "$SUBRUN" != 1 ] && dbg && [ "$(setv TELEMETRY_AUTO)" = 1 ] && { ( sleep 60; sh "$CODE/modules/recon/telemetry-scan.sh" ) >/dev/null 2>&1 </dev/null & echo "telemetry scan scheduled in 60 s (TELEMETRY_AUTO=1) -> /tmp/.ndg_telemetry.json" >>"$L"; }
+[ "$SUBRUN" != 1 ] && dbg && [ "$(setv TELEMETRY_AUTO)" != 1 ] && echo "telemetry scan: on-demand only (TELEMETRY_AUTO=0) - tap the Telemetry page to run it" >>"$L"
 
 # ============================================================ STATUS
 stamp "all sections done"

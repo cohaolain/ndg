@@ -26,6 +26,11 @@ if [ -n "$_o" ] && [ "$_o" != $$ ] && tr '\0' ' ' 2>/dev/null <"/proc/$_o/cmdlin
 fi
 echo "$$ $VER" > "$F.pid"
 STAT=/tmp/.ndg_aa_status
+# This is a pure status poll (grep over /proc/net/tcp + /proc/<pid>/maps every 3 s) feeding the hub page, not a log and
+# not in any time-critical path: drop it below the UI / audio / AppProjection so it never competes for a core while a
+# drive runs (sysmon 2026-12-22 had our greps among the top CPU users). Scheduling only; cadence and logic unchanged.
+command -v renice >/dev/null 2>&1 && renice -n 15 -p $$ >/dev/null 2>&1
+command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1
 while :; do # : keeps running when the stick is pulled (a status for the hub, not a log)
   _sock=0; aa_sock_up && _sock=1
   _wp=$(aa_owner_pid); _devw=0; _hl=0; aa_helper_in_app && _hl=1

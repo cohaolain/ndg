@@ -38,8 +38,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   The 1.5 receiver answers a message type it does not know with "unexpected message", and the phone then ends the
   session; in this mode NDG logs such a message instead (`UNHANDLED` lines in `aa_nav.log`: channel, type, length, the
   first three of each kind with their bytes) and discards it. Sessions that asked for 1.x keep the factory behaviour.
-  RAM-only, applies from the next phone connection. Never tried on a car: Android Auto may fail to start or misbehave
-  with it; switch it off again if so. `AA_NAV_VER=M.m` (developer, environment) asks for another version above 1.7.
+  RAM-only, applies from the next phone connection. Confirmed on one car (Inster, 6.2 negotiated, session stable, parked
+  video playback offered and YouTube usable); the only message the 1.5 receiver could not handle was the phone's
+  energy-forecast update, which was discarded with no ill effect. Still untested on other cars and phones and still off
+  by default: Android Auto may fail to start or misbehave with it, so switch it off again if so, and note that video
+  playback adds load to an already-busy head unit. `AA_NAV_VER=M.m` (developer, environment) asks for another version
+  above 1.7.
 - **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
   the engine could sit at full level and still be quieter than music, because most of that level was in lows that door
   speakers and road noise hide. Brightness (Low / Medium / High) trims those lows and opens the exhaust so the level goes
@@ -106,6 +110,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
+- **Less background CPU while driving.** The head unit has two cores, and on a long drive they were pegged, with our own
+  shell poll loops among the busiest tasks — which showed up as general lag and made N Sound stutter. Two changes: the
+  telemetry self-check (it greps roughly half a gigabyte of the car's own logs) no longer runs on its own 60 s after
+  every plug — it is on the Telemetry page to tap when you want it, with `TELEMETRY_AUTO=1` to opt the old automatic run
+  back in; and the Android Auto session-state watcher that feeds the hub pages now runs at idle priority, so it yields
+  to the head unit's own apps, N Sound and projection instead of competing with them. Behaviour is unchanged otherwise.
 - **ADAS event log: the front camera's other status fields.** Besides the lane-system warning code, the CAN decoder now
   logs the camera's fusion state, forward collision assist fail info and status, speed limit sign recognition status and
   driver attention warning status when they change (layouts from opendbc's `hyundai_can.dbc`; they fit the Inster's
