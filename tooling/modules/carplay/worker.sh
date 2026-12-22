@@ -235,9 +235,9 @@ sec "CarPlay: launch iAP2 accessory worker"
   # only if no session started). CP_CONNECT_AFTER_BT (seconds, 1-10) overrides.
   _cab=$(sv CP_CONNECT_AFTER_BT); case "$_cab" in [1-9]|10) ;; *) _cab=1;; esac
   echo "connect_after_bt=$_cab"
-  # phone switcher (CP_SWITCHER, default 1): the bridge lists the paired phones in RAM (/run/iap2bt/phones, root 0600, and
+  # phone switcher (UNTESTED: only with CP_SWITCHER=1 and TRY_UNTESTED=1; default off): the bridge lists the paired phones in RAM (/run/iap2bt/phones, root 0600, and
   # phones.ui without addresses for the hub page) and takes a switch request on 127.0.0.1:7099 (carplay/switch.sh)
-  if [ "$(sv CP_SWITCHER)" != 0 ]; then echo "switch_port=7099"; echo "phones_file=/run/iap2bt/phones"
+  if [ "$(sv CP_SWITCHER)" = 1 ] && [ "$(sv TRY_UNTESTED)" = 1 ]; then echo "switch_port=7099"; echo "phones_file=/run/iap2bt/phones"
     [ -d /tmp/.ndg_tap ] && { mkdir -p /tmp/.ndg_tap/cpsw; for _r in 1 2 3 4 5 6 7 8; do echo p > /tmp/.ndg_tap/cpsw/$_r; done; }
   else rm -f /run/iap2bt/phones /run/iap2bt/phones.ui; fi
   echo "connect_early=20,60"

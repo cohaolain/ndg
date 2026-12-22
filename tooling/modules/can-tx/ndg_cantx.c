@@ -1261,11 +1261,12 @@ static void imp_disp(unsigned long m, unsigned long *whole, unsigned *unit, unsi
 static void disp_str(char *o, size_t on, unsigned long whole, unsigned unit, unsigned tenth){
   if (unit==1) snprintf(o,on,"%lu.%u km",whole,tenth); else if (unit==2) snprintf(o,on,"%lu.%u mi",whole,tenth);
   else if (unit==4) snprintf(o,on,"%lu yd",whole); else snprintf(o,on,"%lu m",whole); }
-/* AA_TBT_UNITS (read live): 0 = follow the phone (its display unit: 4..7 imperial, 1..3 metric; a record without one keeps
-   the last system seen), 1 = metric, 2 = imperial. 1 = imperial wanted (the caller decides whether this cluster can show it) */
+/* AA_TBT_UNITS (read live): 1 = metric (default: the imperial encoding has not been seen on a car from NDG yet), 0 = follow
+   the phone (its display unit: 4..7 imperial, 1..3 metric; a record without one keeps the last system seen), 2 = imperial.
+   Returns 1 = imperial wanted (the caller decides whether this cluster can show it) */
 static int g_phone_imp = 0;
 static int units_imperial(const aanav_t *n){
-  int u=setting_int("AA_TBT_UNITS",0);
+  int u=setting_int("AA_TBT_UNITS",1);
   if (n->disp_unit>=4) g_phone_imp=1; else if (n->disp_unit>=1) g_phone_imp=0;
   if (u==1) return 0;
   if (u==2) return 1;
@@ -1697,10 +1698,10 @@ static int nav_follow(int for_s){
       int impw = units_imperial(&n), imp = impw && g_fam3d;
       if (impw && !g_fam3d && !units_2d_log){ units_2d_log=1;
         logf_("nav-follow: imperial units wanted (AA_TBT_UNITS=%d, phone unit %d) but not supported on this cluster yet (%s): distances stay metric",
-              setting_int("AA_TBT_UNITS",0),n.disp_unit,g_cls3d?"AA_TBT_FORCE_CLASSIC=1":"2D / 3D-Low: imperial code unknown"); }
+              setting_int("AA_TBT_UNITS",1),n.disp_unit,g_cls3d?"AA_TBT_FORCE_CLASSIC=1":"2D / 3D-Low: imperial code unknown"); }
       if (imp!=units_mode && (units_mode>=0 || imp)){ units_mode=imp;
         logf_("nav-follow: cluster distances %s (AA_TBT_UNITS=%d, phone unit %d)",imp?"imperial: miles + tenths, yards below 0.2 mi (3D-High unit 2 / 4; near turns and the destination flag stay metres)":"metric",
-              setting_int("AA_TBT_UNITS",0),n.disp_unit); }
+              setting_int("AA_TBT_UNITS",1),n.disp_unit); }
       if (units_mode<0) units_mode=imp;
       int rb_on = setting_int("AA_TBT_ROUNDABOUT",1)!=0;
       /* payload.sh's HU CAN-TX listener alive (heartbeat <= 5 s old): overwrites are seen -> frames on change only;

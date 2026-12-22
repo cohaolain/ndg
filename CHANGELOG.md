@@ -21,7 +21,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   SINON's sister project — just unzip onto the stick, same as SINON
 - **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection, one app restart for CarPlay + AA
   add-ons; CarPlay long-drive crash fixed (from **LocalPaperAI**'s addioCable)
-- **CarPlay phone switcher** on the CarPlay page; **cluster distances in miles** on E-GMP (**thewillwilson**) - both untested
+- **CarPlay phone switcher** and **cluster distances in miles** on E-GMP (**thewillwilson**): both untested, and off
+  unless you switch them on
 
 ### Details
 
@@ -33,10 +34,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   `/etc/systemd/system/eris.service`, `/app/share/eris/eris`) and records `launcher: eris`; SCOURGE and usb2root are
   documented as older alternatives for the same cars (usb2root is the exploit ERIS builds on). Which jailbreak a unit
   needs follows its updater path (revised → SINON, legacy → ERIS) per the [Gen5W Quick Check](https://gen5w-check.jailbreak.guide/).
-- **Cluster turn-by-turn in miles / yards on E-GMP (3D-High) cars:** when the phone's navigation shows imperial units,
+- **Cluster turn-by-turn in miles / yards on E-GMP (3D-High) cars (untested, off by default):** with `AA_TBT_UNITS` set
+  to 0 or 2, when the phone's navigation shows imperial units,
   the far-turn distance and the destination distance go to the cluster in miles with a decimal (yards below about
   0.2 mi), using the unit encoding **thewillwilson** decoded from an IONIQ 5's own navigation in LocalPaperAI's
-  **addioCable**. New setting `AA_TBT_UNITS` (0 follow the phone, 1 always metric, 2 always imperial). The near-turn
+  **addioCable**. New setting `AA_TBT_UNITS` (1 always metric, the default; 0 follow the phone; 2 always imperial). The near-turn
   distance stays in metres (that frame has no unit field); 2D clusters (Inster) stay metric until their imperial code is
   known. Host-tested, not yet on a car.
 - **One projection-app restart for CarPlay and Android Auto** (`CP_AA_PRELOAD`, default on; untested on a car): when
@@ -56,7 +58,7 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The
   first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth bridge still needs the
   validated vbtd, so this helps only where vbtd is unchanged.
-- **CarPlay phone switcher** (`CP_SWITCHER`, default on; untested on a car): the CarPlay page lists the phones paired with
+- **CarPlay phone switcher** (`CP_SWITCHER`, off by default, also needs "Untested features"; untested on a car): the CarPlay page lists the phones paired with
   the car while CarPlay runs; tap one to move CarPlay to it (the current session ends first). The list lives in RAM, and
   phone addresses never reach the page or the logs. After addioCable's switcher.
 - **Cluster turn-by-turn without AppNavi's flicker on firmware 240710** (navi_mute, #3): its AppNavi sends through the

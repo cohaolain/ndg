@@ -465,6 +465,7 @@ cx '{"mv":23,"distance_m":8316,"disp_e3":8000,"disp_unit":2}' '01 15 08 AE 00 00
 cx '{"mv":8,"distance_m":1327,"disp_e3":800,"disp_unit":5}' '01 15 08 43 00 00 0C 00 01 10 03' "phone in miles -> own metric rounding of the metres (1.3 km)"
 grep -q 'nav-follow: destination page: no destination distance + ETA from the phone (dest_m -1' "$T/out" && grep -q 'AA_TBT_VER16' "$T/out" && ok "no destination from the phone -> logged once why the 2nd cluster page is blank" || ko "dest log $(grep destination "$T/out")"
 [ "$(grep -c 'destination page' "$T/out")" = 1 ] && ok "  (logged once per guidance, not every cycle)" || ko "dest log count $(grep -c 'destination page' "$T/out")"
+printf 'AA_CLUSTER_TBT=1\nAA_TBT_UNITS=0\n' > "$ST"   # follow the phone (the default is 1 = metric)
 cx '{"mv":8,"distance_m":1327,"disp_e3":800,"disp_unit":5}' '01 15 08 43 00 00 0C 00 01 10 03' "phone in miles (2D cluster) -> metric 1.3 km, again"
 grep -q 'imperial units wanted (AA_TBT_UNITS=0, phone unit 5) but not supported on this cluster yet (2D' "$T/out" && ok "  + 2D cluster: logged that imperial is not supported there yet" || ko "2d imp log $(grep -i imperial "$T/out")"
 printf 'AA_CLUSTER_TBT=1\nAA_TBT_UNITS=2\n' > "$ST"
@@ -473,6 +474,8 @@ cx '{"mv":8,"distance_m":1327,"disp_e3":1300,"disp_unit":3}' '01 15 08 43 00 00 
 U3='AA_CLUSTER_TBT=1\nTRY_UNTESTED=1\nTRY_3D_CAN=1\nAA_TBT_APPNAVI=1\nAA_TBT_ETA=1\n'
 cx3(){ echo "$1" > "$OV"; sleep 0.5; fol moving_i5 nav-follow --for 1 >/dev/null; grep -q "ay=\[$2\]" "$T/out" && ok "$3" || ko "$3: $(grep -o 'ay=\[[0-9A-F ]*\]' "$T/out" | sort -u | tr '\n' ' ')"; }
 printf "$U3" > "$ST"
+cx3 '{"mv":8,"distance_m":1931,"disp_e3":1200,"disp_unit":5,"dest_m":1931,"eta_hhmm":"12:30"}' '04 CC 08 43 00 00 FF 01 00 F1 90' "3D-High, phone in miles, AA_TBT_UNITS not set -> metric 1.9 km (imperial is opt-in until seen on a car)"
+printf "${U3}AA_TBT_UNITS=0\n" > "$ST"
 cx3 '{"mv":8,"distance_m":1931,"disp_e3":1200,"disp_unit":5,"dest_m":1931,"eta_hhmm":"12:30"}' '04 CC 08 43 00 00 FF 01 00 F2 20' "3D-High, phone in miles: far right '1.2 mi' -> 0x4CC .. FF 01 00 F2 20 (unit 2, tenth 2)"
 grep -q 'shows 1.2 mi (as Maps shows it' "$T/out" && grep -q 'cluster distances imperial' "$T/out" && ok "  + logged in miles, imperial mode logged" || ko "3d mi log $(grep -E 'shows|imperial' "$T/out" | head -3)"
 grep -q 'ay=\[04 E8 08 22 0C 1E FF 01 00 50 00\]' "$T/out" && ok "  + destination 1931 m -> 0x4E8 22 .. 01 00 50 (1.2 mi, byte 6 50 imperial)" || ko "3d dest mi $(grep -o 'ay=\[04 E8[0-9A-F ]*\]' "$T/out" | sort -u)"

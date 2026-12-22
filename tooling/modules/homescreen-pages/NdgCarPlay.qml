@@ -112,7 +112,7 @@ Item {
                text: "Restarts the projection app once at CarPlay start. Takes effect on the next CarPlay start." }
     }
     NdgCard {
-        x: 0; y: 424; width: pg.width; height: 150; visible: pg.running && pg.set.CP_SWITCHER !== 0
+        x: 0; y: 424; width: pg.width; height: 150; visible: pg.running && pg.set.CP_SWITCHER === 1 && pg.set.TRY_UNTESTED === 1
         title: "Phones"; note: pg.phones.length ? "tap one to move CarPlay to it" : "paired phones appear here once CarPlay runs"
         help: "Moves wireless CarPlay to another iPhone that is paired with the car: the current CarPlay session ends, then the car opens CarPlay on the phone you tapped (it must be nearby with Bluetooth on). The list is the car's paired Bluetooth phones, read in RAM by the CarPlay bridge; Android phones are listed too but have no CarPlay. Based on addioCable's phone switcher. Untested on a car."
         Repeater {
