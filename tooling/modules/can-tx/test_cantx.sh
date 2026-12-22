@@ -327,6 +327,7 @@ cx '{"mv":25,"distance_m":120}'   '01 15 08 19 00 00 24 00 78 00 00' "fork left 
 cx '{"mv":4,"distance_m":2000}'   '01 15 08 AD 00 00 0C 00 02 10 00' "keep right 2 km -> far fork AD .. 0C"
 cx '{"mv":11,"distance_m":50}'    '01 15 08 1F 00 00 24 00 32 00 00' "U-turn left 50 m -> 1F .. 24"
 cx '{"mv":36,"distance_m":3000}'  '01 15 08 41 00 00 00 00 03 10 00' "straight 3 km -> 41 .. 00"
+cx '{"mv":2,"distance_m":3000}'   '01 15 08 41 00 00 00 00 03 10 00' "name change 3 km (Maps: continue onto ..., straight arrow) -> straight 41 .. 00"
 cx '{"mv":32,"distance_m":200}'   '01 15 08 02 00 00 00 00 00 00 F0' "roundabout WITHOUT the phone's exit angle -> no arrow (route frame 02, never a substitute arrow)"
 cx '{"mv":12,"distance_m":200}'   '01 15 08 02 00 00 00 00 00 00 F0' "right U-turn (MurzzZ rejects) -> no arrow (route frame 02)"
 cx '{"mv":8,"distance_m":-1}'     '01 15 08 02 00 00 00 00 00 00 F0' "unknown distance -> no invented distance, no arrow (route frame 02)"

@@ -158,13 +158,16 @@ static int nav_old_to_rich(int ev, int side){
     case 16: return 37; case 17: return 38;            /* FERRY_BOAT / FERRY_TRAIN */
     case 19: return L?41 : R?42 : 39;                  /* DESTINATION */
     default: return -1; } }
+/* the highest rich type the record carries. On-car 2026-12-21: this was still 42 in the state parser, so the 43..50 added
+   to the tables below never reached the follower (a roundabout exit, 44, stayed "none" = "no turn" on the cluster) */
+#define NAV_TYPE_MAX 50
 static int nav_rich_side(int t){
   /* 43..50 (newer phones, androidx Maneuver): roundabout enter / exit CW, CCW, then ferry boat / train left, right */
   static const signed char S[51]={0,0,0,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,0,0,0,1,1,2,2,0,0,0,0,0,1,2,
                                   1,1,2,2,1,2,1,2};  /* roundabouts: traffic side (CW = left-hand) */
   return (t>=0 && t<51) ? S[t] : 0; }
 static const char *nav_type_name(int t){
-  static const char *N[43]={"unknown","depart","name change","keep left","keep right","slight left","slight right","left","right",
+  static const char *N[NAV_TYPE_MAX+1]={"unknown","depart","name change","keep left","keep right","slight left","slight right","left","right",
     "sharp left","sharp right","U-turn left","U-turn right","on-ramp slight left","on-ramp slight right","on-ramp left","on-ramp right",
     "on-ramp sharp left","on-ramp sharp right","on-ramp U-turn left","on-ramp U-turn right","off-ramp slight left","off-ramp slight right",
     "off-ramp left","off-ramp right","fork left","fork right","merge left","merge right","merge","roundabout enter","roundabout exit",
@@ -174,7 +177,7 @@ static const char *nav_type_name(int t){
        was followed by 44 (exit), which the old 43-entry table showed as "none" and the cluster as "no turn" */
     "roundabout enter cw","roundabout exit cw","roundabout enter ccw","roundabout exit ccw",
     "ferry boat left","ferry boat right","ferry train left","ferry train right"};
-  return (t>=0 && t<51) ? N[t] : (t>=0 ? "new type" : "none"); }
+  return (t>=0 && t<=NAV_TYPE_MAX) ? N[t] : (t>=0 ? "new type" : "none"); }
 
 /* ------------------------------------------------------------------ messages */
 /* discovery: remember a field the public proto does not have, as "<path>.<field>", once per connection */
@@ -304,7 +307,7 @@ static int nav_msg_state(nav_state_t *s, pb_t b){
       if (cut) snprintf(p->lanes,sizeof p->lanes,"!");
       if (r2<0) return -1;
       if (steps==1 || steps==2){                         /* steps 2 and 3: "type:road" into more */
-        if (p->type>42) p->type=-1;
+        if (p->type>NAV_TYPE_MAX) p->type=-1;
         char nm[40], it[56]; snprintf(nm,sizeof nm,"%s",p->have_road?p->road:p->cue); snprintf(it,sizeof it,"%d:%s",p->type,nm);
         nav_cat(more,sizeof more,"|",it); }
       steps++; }
@@ -329,7 +332,7 @@ static int nav_msg_state(nav_state_t *s, pb_t b){
   s->fmt=2;
   if (s->active==-1) s->active=1;          /* rich state with no status message yet = guidance running */
   s->rich=st[0].type;
-  nav_set_maneuver(s, steps ? (st[0].type>=0 && st[0].type<=42 ? st[0].type : -1) : -1, st[0].have_road ? st[0].road : st[0].cue);
+  nav_set_maneuver(s, steps ? (st[0].type>=0 && st[0].type<=NAV_TYPE_MAX ? st[0].type : -1) : -1, st[0].have_road ? st[0].road : st[0].cue);
   s->angle=st[0].angle; s->exit_no=st[0].exit_no;   /* maneuver 2/3 = roundabout exit number / angle (AAP 1.6) */
   snprintf(s->dest_name,sizeof s->dest_name,"%s",dest);
   snprintf(s->cue,sizeof s->cue,"%s",st[0].cue); snprintf(s->lanes,sizeof s->lanes,"%s",st[0].lanes);

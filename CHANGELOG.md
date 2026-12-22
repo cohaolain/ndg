@@ -81,6 +81,13 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
+- **N Sound volume goes to 150 %.** 100 % was already the loudest the output can go, yet it sounded quiet in the car: nearly
+  all of its level sat below 400 Hz, where road noise covers it. 110-150 % moves level up into the mid range (a shelf above
+  900 Hz, up to +9 dB) and drives the engines harder into the saturator. On the demo, 150 % against 100 %: about +3 dB loudness
+  with punch Medium, +4 dB with punch off, at the same peak. Brighter and rougher. Not yet heard on the car.
+- **N Sound: Electric+ always plays without punch.** Punch removed its low hum and turned the chord pad harsh.
+- **Cluster turn-by-turn: "continue onto <road>" steps show the straight-on arrow**, as Maps draws them. They showed "route
+  active, no turn" (670 m of it on one drive, with Maps showing the arrow and lanes).
 - **CarPlay:** the car opens CarPlay on the phone 1 s after its Bluetooth connects (was 3 s), as addioCable does.
 - **3D-High preconditioning** (Maps relay and the Preconditioning page) runs with TRY_UNTESTED=1 alone: the translated
   0x0C7 / 0x4ED started an EV6's battery heater (ultragain, #4). Cluster turn-by-turn and the CAN TX hand tests on 3D-High
@@ -112,6 +119,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   ferry left / right (47-50) types, past the 43 the receiver knew. A roundabout exit (44) became "no turn" on the cluster
   at the junction after a clockwise roundabout. Exits now show the slight-left / slight-right arrow (no exit angle comes with
   them, so there is no roundabout icon), enters with an angle get the roundabout icon, and ferries stay without an arrow.
+  The first fix did not reach the cluster: the receiver still dropped every type above 42 before the follower saw it, and its
+  name table was 8 entries short. Both fixed after a drive where the exit again showed "no turn".
 - **Stick inserted after start-up, with wireless CarPlay on:** CarPlay restarts the projection app once for its audio shim
   and then re-armed every Android Auto piece, though the start-up script had already launched them. The EV model and
   the nav receiver were armed twice (two log copiers ran side by side all drive), and the second wireless AA start

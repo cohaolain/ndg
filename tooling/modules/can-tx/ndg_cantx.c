@@ -1174,10 +1174,12 @@ static int nav_run(int man, unsigned meters, int street, int eta_off, unsigned d
 /* ------------------------------------------------------------------ AA turn-by-turn -> cluster (nav-follow) */
 /* AA maneuver (rich NavigationType numbering, see aa-cluster-tbt/aa_nav_parse.h) -> MAN_* index of the MurzzZ table.
    -1 = no arrow for it (roundabouts, merges, right U-turn, ferries, depart, destination, unknown): the arrow is CLEARED,
+   (a name change is not in that list: Maps draws "Continue onto <road>" with the straight-on arrow, so the cluster does too.
+   On-car 2026-12-21 it showed "no turn" for 670 m while Maps showed the arrow and lanes)
    never replaced by a nearby familiar one (MurzzZ s7). Ramps use the MurzzZ "forks or exits" / turn classes. */
 static int aa_to_man(int t){
   switch (t){
-    case 36: return 0;                              /* straight */
+    case 36: case 2: return 0;                      /* straight; name change = "continue onto", Maps shows straight on */
     case 5: case 13: return 1;                      /* slight left, on-ramp slight left */
     case 7: case 15: return 2;                      /* left, on-ramp left */
     case 9: case 17: return 3;                      /* sharp left, on-ramp sharp left */

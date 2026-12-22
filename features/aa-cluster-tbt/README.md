@@ -80,7 +80,7 @@ pairs are converted first (`nav_old_to_rich`). `aa_to_man()` in `ndg_cantx.c` is
 
 | AA rich type | old NextTurnEvent | cluster | near (<400 m) | far (≥400 m) | dir |
 |---|---|---|---|---|---|
-| 36 STRAIGHT | 14 STRAIGHT | straight | 0D | 41 | 00 |
+| 36 STRAIGHT, 2 NAME_CHANGE ("continue onto", Maps draws straight on) | 14 STRAIGHT, 2 NAME_CHANGE | straight | 0D | 41 | 00 |
 | 5 TURN_SLIGHT_LEFT, 13 ON_RAMP_SLIGHT_LEFT* | 3 SLIGHT_TURN + L | slight left | 0D | 47 | 2A |
 | 7 TURN_NORMAL_LEFT, 15 ON_RAMP_NORMAL_LEFT* | 4 TURN + L, 7 ON_RAMP + L* | left | 0D | 46 | 24 |
 | 9 TURN_SHARP_LEFT, 17 ON_RAMP_SHARP_LEFT* | 5 SHARP_TURN + L | sharp left | 0D | 45 | 1E |
@@ -91,7 +91,7 @@ pairs are converted first (`nav_old_to_rich`). `aa_to_man()` in `ndg_cantx.c` is
 | 10 TURN_SHARP_RIGHT, 18 ON_RAMP_SHARP_RIGHT* | 5 SHARP_TURN + R | sharp right | 0D | 44 | 12 |
 | 4 KEEP_RIGHT, 26 FORK_RIGHT, 22/24 OFF_RAMP_SLIGHT/NORMAL_RIGHT* | 9 FORK + R, 8 OFF_RAMP + R* | right fork | 19 | AD | 0C |
 | 32/33 roundabout clockwise (old ev 13 + side LEFT = left-hand traffic, IE/UK), 34/35 anti-clockwise (side RIGHT), 30/31 enter/exit with a side — **only with the phone's exit angle** (0x8004 field 6) | 13 ROUNDABOUT_ENTER_AND_EXIT | roundabout icon, exit k = clock position (0 straight on, 1 slight R, 3 R, 4 sharp R, 6 back, 8 sharp L, 9 L, 11 slight L) | 0xC0+k (CW) / 0x60+k (ACW), same near and far | ← | 00/06/0C/12/18/1E/24/2A |
-| everything else: 0 unknown, 1 depart, 2 name change, **12 U-turn right** (MurzzZ rejects it), 19/20 ramp U-turns, 27–29 merges, roundabouts without an angle (or `AA_TBT_ROUNDABOUT=0`), 37/38 ferries, 39–42 destination; old events with side UNSPECIFIED | | last arrow kept ≤ 2.5 s, then **arrow cleared** (`08 00 00 00 00 00 00 F0` + bar 0). Never a substitute arrow | | | |
+| everything else: 0 unknown, 1 depart, **12 U-turn right** (MurzzZ rejects it), 19/20 ramp U-turns, 27–29 merges, roundabouts without an angle (or `AA_TBT_ROUNDABOUT=0`), 37/38 ferries, 39–42 destination; old events with side UNSPECIFIED | | last arrow kept ≤ 2.5 s, then **arrow cleared** (`08 00 00 00 00 00 00 F0` + bar 0). Never a substitute arrow | | | |
 
 **Roundabout icons:** these come from the factory AppNavi 260127 `FrameCluster::ConvertRGIcoidToClusterID` (file 0x36deaf0).
 Its RG roundabout ids 0x0F..0x16 map to `0x60+k` (right-hand traffic) or `0xC0+k` (left-hand). The same function returns exactly

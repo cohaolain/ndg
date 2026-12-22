@@ -36,6 +36,7 @@ CASES = [  # (name, type, body, rc, expected subset of the JSON record)
  ("12 h ETA converted",          0x8007, ld(1, ld(1, vi(1, 90))) + ld(2, ld(1, vi(1, 1200)) + ld(2, "2:34 PM")), 0, dict(distance_m=90, eta_hhmm="14:34", eta_s=-1, dest_m=1200)),
  ("bad ETA string not invented", 0x8007, ld(1, ld(1, vi(1, 80))) + ld(2, ld(1, vi(1, 1100)) + ld(2, "soon")), 0, dict(eta_hhmm="", eta_s=-1, dest_m=1100)),
  ("rich unknown type 200",       0x8006, ld(1, ld(1, vi(1, 200))), 0, dict(mv=-1, rich=101)),
+ ("rich roundabout exit cw (44) kept", 0x8006, ld(1, ld(1, vi(1, 44))), 0, dict(mv=44, maneuver="roundabout exit cw", turn_side="L")),
  ("rich right U-turn kept as 12",0x8006, ld(1, ld(1, vi(1, 12))), 0, dict(mv=12, maneuver="U-turn right")),
  ("length past end dropped",     0x8006, key(1, 2) + varint(50) + b"\x08\x01", -1, dict(mv=12)),
  # real on-car bytes, city drive (RESULT_86-*/aa_nav.log RAW #152/#153, #27): Irish roundabout = side LEFT = clockwise
