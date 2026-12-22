@@ -168,6 +168,25 @@ On-car: punch "completely destroys" Electric+; "100 % is still not loud enough, 
   Electric+ +0.5 dB. Same peak. The output is at its ceiling: more loudness than this costs distortion.
   (A first version offered this as 110-150 %; the owner preferred 100 % to simply be the loudest.)
 
+### v3.5: brightness (`NSOUND_BRIGHT` 0-3, default 0 = off; not yet heard on a car)
+
+On-car 2026-12-22: at the ceiling and with punch, the engine was still no louder than music, and punch itself was liked. Level
+by band on the demo (I5 turbo, punch 2, 75 % = the old 100 %), dBFS, against pink noise at -12 dBFS as a stand-in for music:
+
+| | 80-400 Hz | 400-1500 Hz | 1.5-5 kHz | crest factor (loud passages) |
+|---|---|---|---|---|
+| music stand-in | -17.9 | -18.8 | -19.2 | |
+| brightness 0 | -8.8 | -15.6 | -32.4 | 3.4 dB |
+| 1 Low | -10.9 | -12.3 | -27.4 | 3.6 dB |
+| 2 Medium | -11.3 | -12.4 | -24.5 | 3.8 dB |
+| 3 High | -12.5 | -11.8 | -21.3 | 3.9 dB |
+
+The level sat where door speakers and road noise hide it. A presence shelf in front of the limiter moves almost nothing
+(+8 dB at 1.8 kHz gave +1 dB): the saturator after it is driven by the lows and flattens what rides on them. What works is
+trimming the lows before the limiter (a high shelf, 12 dB above 400 Hz, 18 dB above 500 Hz at High) and, from Medium, opening
+the muffler (x2.2) and top-end (x1.3) low-passes so there are firing harmonics to lift. Peak and saturator drive do not change.
+Engines only; Electric+ ignores it.
+
 ## v3 (after the second on-car listen)
 On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+ "a buzz hum", the engine start "feels disconnected",
 "Over any source" only heard once Android Auto music played.

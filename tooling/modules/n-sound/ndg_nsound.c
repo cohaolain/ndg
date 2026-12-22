@@ -86,6 +86,15 @@ static const prof_t P[NPROF] = {
     0, 12000, 12000, 1, {150},                        0,0,0,1.0, 0,0, 0,0, 0,0,0,0,0, 1 },
 };
 static double pnorm[NPROF];
+/* v3.5 brightness (NSOUND_BRIGHT 0-3, default 0 = the sound as it was; engines only). On-car 2026-12-22: at the ceiling, with
+   punch, the engine was still no louder than music. Measured on the demo (N 2.0T / I5, punch 2, the old 100 %): 80-400 Hz
+   at -9 dBFS, 9 dB hotter than music, but 1.5-5 kHz at -32 dBFS, 13 dB under it: the level is where door speakers and road
+   noise hide it. A shelf in front of the limiter alone barely moves that (+1 dB): the saturator after it is driven by the
+   lows and squashes whatever rides on them. What does move it is taking the lows down BEFORE the limiter (a high shelf:
+   BR_DB above BR_HZ, the limiter hands the level to the rest) and opening the muffler / top-end low-passes so the firing
+   harmonics are there to lift. Same peak, same saturator drive (crest factor of the loud passages 3.4 -> 3.6-3.9 dB).
+   Demo, I5 turbo, level 1 / 2 / 3: 400-1500 Hz +3 / +3 / +4 dB, 1.5-5 kHz +5 / +8 / +11 dB, 80-400 Hz -2 / -2.5 / -4 dB. */
+static const double BR_HZ[4] = { 0, 400, 400, 500 }, BR_DB[4] = { 0, 12, 12, 18 }, BR_MUFF[4] = { 1, 1, 2.2, 2.2 }, BR_TONE[4] = { 1, 1, 1.3, 1.3 };
 static double vol_eff(void);   /* the volume setting on the stretched scale (see v3.4 above sample()) */
 
 /* ------------------------------------------------------------------ biquad */
@@ -110,10 +119,10 @@ static inline double bq(bq_t *f, double x){                 /* transposed direct
 /* ------------------------------------------------------------------ inputs + settings */
 typedef struct { double spd, tq, mkw, lon; int rgl, ap, brk, prnd, fresh; } in_t;      /* ap/brk/prnd -1 = not in the feed */
 typedef struct { int prof, vol, pops, shifts, paddle, idle_s, maxkmh, fly, reverb, start, prnd, lift, popvol;
-                 int headroom, punch, cr_s, cr_pct, cr_tol; } set_t;
+                 int headroom, punch, cr_s, cr_pct, cr_tol, bright; } set_t;
 /* v3.3 (2026-12-17): headroom (re-added: the stick's last build had it, its source was lost), punch (presence for small car
    speakers), cruise (quieter at a steady speed) */
-static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5 };
+static set_t S = { 3, 50, 0, 1, 1, 20, 0, 2, 1, 1, 1, 1, 40,   1, 2, 0, 40, 5, 0 };
 static const char *p_choices = "/tmp/.ndg_tap/aa";   /* the hub's choice files (NSOUND_<KEY>_<v>, newest atime = the latest pick) */
 
 static const char *p_fast = "/tmp/.ndg_fast.json", *p_status = "/tmp/.ndg_nsound.json", *p_set = "/tmp/.ndg_settings.conf";
@@ -143,12 +152,13 @@ static void read_settings(void){
   S.cr_s = (int)clampd(geti(b, "NSOUND_CRUISE_S", S.cr_s), 0, 60);
   S.cr_pct = (int)clampd(geti(b, "NSOUND_CRUISE_PCT", S.cr_pct), 0, 90);
   S.cr_tol = (int)clampd(geti(b, "NSOUND_CRUISE_TOL", S.cr_tol), 1, 20);
+  S.bright = (int)clampd(geti(b, "NSOUND_BRIGHT", S.bright), 0, 3);
   /* a pick on the hub page applies at once (the save tap that rewrites the settings file can take seconds): for each
      NSOUND_ key the newest-atime choice file wins if it is newer than the settings file */
   struct stat ss; time_t smt = stat(p_set, &ss) == 0 ? ss.st_mtime : 0;
   DIR *d = p_choices ? opendir(p_choices) : NULL; if (!d) return;
   static const char *K[] = { "PROFILE", "VOL", "POPS", "SHIFTS", "PADDLE", "FLY", "REVERB", "START", "PRND", "LIFT", "IDLE_S", "POPVOL",
-                              "HEADROOM", "PUNCH", "CRUISE_S", "CRUISE_PCT", "CRUISE_TOL" }; enum { NK = 17 };
+                              "HEADROOM", "PUNCH", "CRUISE_S", "CRUISE_PCT", "CRUISE_TOL", "BRIGHT" }; enum { NK = 18 };
   time_t best[NK] = {0}; int val[NK] = {0};
   struct dirent *e; char path[512];
   while ((e = readdir(d))){
@@ -166,7 +176,7 @@ static void read_settings(void){
       case 10: S.idle_s = (int)clampd(val[k], 0, 3600); break; case 11: S.popvol = (int)clampd(val[k], 0, 100); break;
       case 12: S.headroom = (int)clampd(val[k], 0, 12); break; case 13: S.punch = (int)clampd(val[k], 0, 4); break;
       case 14: S.cr_s = (int)clampd(val[k], 0, 60); break; case 15: S.cr_pct = (int)clampd(val[k], 0, 90); break;
-      case 16: S.cr_tol = (int)clampd(val[k], 1, 20); break; } } }
+      case 16: S.cr_tol = (int)clampd(val[k], 1, 20); break; case 17: S.bright = (int)clampd(val[k], 0, 3); break; } } }
 
 static int jnum(const char *b, const char *key, double *v){        /* "key":<number> (first match) */
   char k[32]; snprintf(k, sizeof k, "\"%s\":", key); const char *p = strstr(b, k); if (!p) return 0;
@@ -203,6 +213,7 @@ static struct {
   double evf, evph[16], evlfo[8]; bq_t ewL, ewR;                    /* v3 Electric+: glide pitch, pad partials, LFOs, warp */
   double lim;                                                       /* v3 output limiter gain */
   bq_t puHL, puHR, puSL, puSR; int pu_set;                          /* v3.3 punch: high-pass + presence shelf (pu_set = level built) */
+  bq_t brL, brR; int br_set;                                        /* v3.5 brightness: lows trim in front of the limiter (br_set = level built) */
   bq_t sbL, sbR; int sb_set;                                        /* v3.4 sub cut: what no car speaker plays (sb_set = voice built) */
   bq_t boL, boR; int bo_set;                                        /* v3.4 top of the volume range: low trim (bo_set = volume + voice built) */
   float cr_mn[120], cr_mx[120], cr_tmn[120], cr_tmx[120]; int cr_n, cr_i; /* v3.3 cruise: 0.5 s buckets of speed / throttle min-max */
@@ -402,9 +413,10 @@ static void control(const in_t *in, double dt){
   E.spool += (sp - E.spool) * clampd(dt / (sp > E.spool ? 0.6 : 0.25), 0, 1);
 
   /* filters that follow rpm/load */
-  double fm = p->muff * (1 + 1.6 * E.load * p->bright) + 0.10 * E.rpm * p->bright + 300 * E.ovr;   /* muffler opens with load */
+  double mo = p->synth ? 1 : BR_MUFF[S.bright];                              /* v3.5 brightness opens the muffler and the top end */
+  double fm = mo * (p->muff * (1 + 1.6 * E.load * p->bright) + 0.10 * E.rpm * p->bright) + 300 * E.ovr;   /* muffler opens with load */
   bq_lp(&E.mufL, fm, 0.75); bq_lp(&E.mufR, fm * 1.03, 0.75);
-  double ftone = 2200 + 2500 * E.load;                                       /* overall top end: keeps noise from hissing */
+  double ftone = (p->synth ? 1 : BR_TONE[S.bright]) * (2200 + 2500 * E.load);                                       /* overall top end: keeps noise from hissing */
   bq_lp(&E.tL, ftone, 0.7); bq_lp(&E.tR, ftone * 1.02, 0.7);
   bq_bp(&E.inL, 900 + E.rpm * 0.18, 1.0); bq_bp(&E.inR, 950 + E.rpm * 0.18, 1.0);
   if (p->synth){ double br = clampd(0.25 + 0.6 * fabs(E.load) + E.spd / 150.0 + 0.5 * E.ovr, 0, 1), fc = 700 + 4800 * br;
@@ -585,6 +597,12 @@ static void sample(double *oL, double *oR){
       E.puHL.z1 = E.puHL.z2 = E.puHR.z1 = E.puHR.z2 = E.puSL.z1 = E.puSL.z2 = E.puSR.z1 = E.puSR.z2 = 0; E.pu_set = pu; }
     xL = bq(&E.puSL, bq(&E.puHL, xL)); xR = bq(&E.puSR, bq(&E.puHR, xR)); }
   else E.pu_set = 0;
+  { int br = p->synth ? 0 : S.bright;                 /* v3.5 brightness: the lows trimmed against the rest, before the limiter */
+    if (br > 0){
+      if (E.br_set != br){ bq_hs(&E.brL, BR_HZ[br], BR_DB[br]); bq_hs(&E.brR, BR_HZ[br], BR_DB[br]);
+        if (!E.br_set) E.brL.z1 = E.brL.z2 = E.brR.z1 = E.brR.z2 = 0; E.br_set = br; }
+      xL = bq(&E.brL, xL); xR = bq(&E.brR, xR); }
+    else E.br_set = 0; }
   /* v3.4 top quarter of the volume range (see vol_eff): a high shelf = the lows trimmed against the rest, before the limiter */
   double ve = vol_eff(), bo = clampd((ve - 100) / 50.0, 0, 1);
   if (bo > 0){
@@ -685,9 +703,9 @@ static int realtime(int mode, double secs){            /* mode 0 live, 1 demo, 2
   g_t_start = now_s();
   read_settings(); calibrate(); memset(&E, 0, sizeof E); engine_init(S.prof); E.engine_on = 1; E.rgl_prev = -1; E.prnd_prev = -1; E.prnd = -1; engine_wake(0);
   g_logev = 1; double nsum = 0;
-  fprintf(stderr, "ndg_nsound %s: profile %d %s vol %d pops %d shifts %d paddle %d fly %d idle_s %d maxkmh %d headroom %d punch %d cruise %d s -%d%% +-%d%%\n",
+  fprintf(stderr, "ndg_nsound %s: profile %d %s vol %d pops %d shifts %d paddle %d fly %d idle_s %d maxkmh %d headroom %d punch %d bright %d cruise %d s -%d%% +-%d%%\n",
           mode == 0 ? "run" : (mode == 1 ? "demo" : "tone"), S.prof, P[S.prof].name, S.vol, S.pops, S.shifts, S.paddle, S.fly, S.idle_s, S.maxkmh,
-          S.headroom, S.punch, S.cr_s, S.cr_pct, S.cr_tol);
+          S.headroom, S.punch, S.bright, S.cr_s, S.cr_pct, S.cr_tol);
   int16_t buf[BLK * 2]; in_t in = { .ap = -1, .brk = -1, .rgl = -1, .prnd = -1 }; double T = -1, lastT = -1, lastTchg = now_s(), t0 = now_s();
   double nset = 0, nstat = 0, nin = 0; long nblk = 0; double fade_out = -1; int last = 0;   /* fade_out >= 0: stopping */
   for (;;){
@@ -739,6 +757,7 @@ static int render(const char *src, const char *dst, int prof){
   if (getenv("NSOUND_HEADROOM")) S.headroom = (int)clampd(atoi(getenv("NSOUND_HEADROOM")), 0, 12); if (getenv("NSOUND_PUNCH")) S.punch = (int)clampd(atoi(getenv("NSOUND_PUNCH")), 0, 4);
   if (getenv("NSOUND_CRUISE_S")) S.cr_s = atoi(getenv("NSOUND_CRUISE_S")); if (getenv("NSOUND_CRUISE_PCT")) S.cr_pct = atoi(getenv("NSOUND_CRUISE_PCT"));
   if (getenv("NSOUND_CRUISE_TOL")) S.cr_tol = atoi(getenv("NSOUND_CRUISE_TOL"));
+  if (getenv("NSOUND_BRIGHT")) S.bright = (int)clampd(atoi(getenv("NSOUND_BRIGHT")), 0, 3);
   calibrate(); memset(&E, 0, sizeof E); engine_init(S.prof); E.engine_on = 1; E.rgl_prev = -1; E.prnd_prev = -1; E.prnd = -1; engine_wake(0);
   int demo = !strcmp(src, "demo"); FILE *tr = demo ? NULL : fopen(src, "r");
   if (!demo && !tr){ perror(src); fclose(o); return 1; }

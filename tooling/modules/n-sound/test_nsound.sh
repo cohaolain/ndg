@@ -115,6 +115,14 @@ awk 'BEGIN{for(t=0;t<12000;t+=50){ap=0;u=t%2000;if(t>1000&&u<600)ap=110;printf "
 r1=$(NSOUND_POPS=1 NS_SETTINGS=/nonexistent "$B" render "$T/rev.tsv" "$T/rv1.wav" 0 2>&1 | sed -n 's/.*pops \([0-9]*\).*/\1/p')
 r3=$(NSOUND_POPS=3 NS_SETTINGS=/nonexistent "$B" render "$T/rev.tsv" "$T/rv3.wav" 0 2>&1 | sed -n 's/.*pops \([0-9]*\).*/\1/p')
 [ "${r1:-0}" -ge 5 ] && [ "${r3:-0}" -gt $((r1 * 3)) ] && ok "parked rev blips crackle on lift-off: mild $r1, race $r3 pops" || ko "parked revs: mild $r1 race $r3 pops"
+echo "== 7b. v3.5: brightness =="
+NS_SETTINGS=/nonexistent NSOUND_VOL=75 "$B" render demo "$T/br.wav" 3 2>/dev/null; NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_BRIGHT=0 "$B" render demo "$T/br0.wav" 3 2>/dev/null
+cmp -s "$T/br.wav" "$T/br0.wav" && ok "brightness is off by default (NSOUND_BRIGHT=0 = no setting, bit for bit)" || ko "brightness default"
+bp=$(NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_BRIGHT=3 "$B" render demo "$T/br3.wav" 3 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
+b0=$(NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_BRIGHT=0 "$B" render demo "$T/br0.wav" 3 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
+cmp -s "$T/br3.wav" "$T/br0.wav" && ko "brightness 3 changes nothing" || { echo "$b0 $bp" | awk '{exit !($3 < $1 + 0.03 && $4 > $2 * 0.8)}' && ok "brightness 3: same peak, level kept (peak rms: $b0 -> $bp)" || ko "brightness 3: $b0 -> $bp"; }
+NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_BRIGHT=0 "$B" render demo "$T/be0.wav" 7 2>/dev/null; NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_BRIGHT=3 "$B" render demo "$T/be3.wav" 7 2>/dev/null
+cmp -s "$T/be0.wav" "$T/be3.wav" && ok "Electric+ ignores brightness" || ko "Electric+ changes with brightness"
 echo "== 8. v3.3: punch, headroom, cruise =="
 r0=$(NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_PUNCH=0 "$B" render demo "$T/u0.wav" 3 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p')
 r3=$(NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_PUNCH=3 "$B" render demo "$T/u3.wav" 3 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p')

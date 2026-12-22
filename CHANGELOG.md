@@ -29,6 +29,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### New
 
+- **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
+  the engine could sit at full level and still be quieter than music, because most of that level was in lows that door
+  speakers and road noise hide. Brightness (Low / Medium / High) trims those lows and opens the exhaust so the level goes
+  to the range that is heard: on the demo up to +4 dB at 400-1500 Hz and +11 dB at 1.5-5 kHz, at the same peak and with
+  no more saturation. Engines only.
 - **ERIS launcher support (legacy-updater `S5W_L` cars, untested on a car by us):** ERIS is SINON's sister project by the
   same author; its runtime runs `payload.sh` from the stick root as root at boot and on every (re)mount, so NDG runs on it
   exactly as under SINON with no extra files or build step. payload.sh now detects it (service / binary at

@@ -5,7 +5,7 @@
 // Settings (stick ndg-settings.conf; a change = READ /tmp/.ndg_tap/aa/<KEY>_<value> + tap 62; the synth re-reads the
 // settings every 1 s, so they apply live): NSOUND_AUTO, NSOUND_PROFILE, NSOUND_VOL, NSOUND_POPS, NSOUND_SHIFTS, NSOUND_PADDLE,
 // v3 (right column scrolls): NSOUND_START, NSOUND_IDLE_S, NSOUND_LIFT, NSOUND_PRND.
-// v3.3: NSOUND_PUNCH, NSOUND_CRUISE_S, NSOUND_CRUISE_PCT, NSOUND_CRUISE_TOL (card "Loudness and cruising").
+// v3.5: NSOUND_BRIGHT (same card). v3.3: NSOUND_PUNCH, NSOUND_CRUISE_S, NSOUND_CRUISE_PCT, NSOUND_CRUISE_TOL (card "Loudness and cruising").
 // Live state: /tmp/.ndg_nsound.json (synth, 5 Hz: rpm, gear, load, overrun, event) + /tmp/.ndg_nsound_status (one line).
 // ES5 only (Qt 5.4 interpreter): var, no arrow functions.
 import QtQuick 2.3
@@ -247,10 +247,11 @@ Item {
         }
     }
     NdgCard {
-        id: louC; x: 0; y: behC.y + behC.height + 12; width: pg.rw; height: 250; title: "Loudness and cruising"; note: "applies live"
-        help: "Punch: car door speakers barely play the deep rumble that made up most of the engine's level, so 100 % sounded quiet next to music. Punch trims what the speakers cannot play, lifts the firing note and drives the output into a soft saturator from 30 % volume up: much louder at the same peak, with a rougher edge. Off = the old sound. Electric+ always plays without punch (it wrecked that voice). Quieter when steady: after you hold a steady speed for this long the engine sinks by the chosen amount over about 3 s, and comes back over about 1.5 s as soon as you speed up, slow down or move the pedal. Steady = the speed stayed within the chosen band (± % of the average over that time; at least 1 km/h) and the pedal barely moved. Never below 10 km/h."
+        id: louC; x: 0; y: behC.y + behC.height + 12; width: pg.rw; height: 298; title: "Loudness and cruising"; note: "applies live"
+        help: "Punch: car door speakers barely play the deep rumble that made up most of the engine's level, so 100 % sounded quiet next to music. Punch trims what the speakers cannot play, lifts the firing note and drives the output into a soft saturator from 30 % volume up: much louder at the same peak, with a rougher edge. Off = the old sound. Electric+ always plays without punch (it wrecked that voice). Brightness (new, not yet heard on a car; Off = the sound as it was): most of the engine's level sits in lows that door speakers and road noise hide, so it can be at full level and still quieter than music. Brightness trims those lows and opens the exhaust so the level goes to the range you hear, without more saturation: Low, Medium, High = more of it. Engines only. Quieter when steady: after you hold a steady speed for this long the engine sinks by the chosen amount over about 3 s, and comes back over about 1.5 s as soon as you speed up, slow down or move the pedal. Steady = the speed stayed within the chosen band (± % of the average over that time; at least 1 km/h) and the pedal barely moved. Never below 10 km/h."
         property var rowsM: [
             { k: "NSOUND_PUNCH", t: "Punch", d: 2, o: [ { v: 0, t: "Off" }, { v: 1, t: "Light" }, { v: 2, t: "Medium" }, { v: 3, t: "Strong" }, { v: 4, t: "Max" } ] },
+            { k: "NSOUND_BRIGHT", t: "Brightness", d: 0, o: [ { v: 0, t: "Off" }, { v: 1, t: "Low" }, { v: 2, t: "Medium" }, { v: 3, t: "High" } ] },
             { k: "NSOUND_CRUISE_S", t: "Quieter after", d: 0, o: [ { v: 0, t: "Never" }, { v: 5, t: "5 s" }, { v: 10, t: "10 s" }, { v: 15, t: "15 s" }, { v: 30, t: "30 s" } ] },
             { k: "NSOUND_CRUISE_PCT", t: "… by", d: 40, o: [ { v: 20, t: "20 %" }, { v: 40, t: "40 %" }, { v: 60, t: "60 %" }, { v: 80, t: "80 %" } ] },
             { k: "NSOUND_CRUISE_TOL", t: "Steady within", d: 5, o: [ { v: 3, t: "± 3 %" }, { v: 5, t: "± 5 %" }, { v: 8, t: "± 8 %" }, { v: 12, t: "± 12 %" } ] } ]
