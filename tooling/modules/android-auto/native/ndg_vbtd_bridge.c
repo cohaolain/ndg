@@ -50,11 +50,12 @@
 #define DIR_ "/run/ndg_aa"
 /* Every code/data landmark is resolved at run time from vbtd-51's own exported symbols (it exports all of them,
    GLOBAL or template-WEAK), so one build serves any S5W_L firmware that keeps these symbols - 260128/260319 and
-   260820 (Inster/Ioniq 5/Sportage/Kona), where the .text moved but the symbols did not change. The resolved
-   addresses are logged and the receiver prologue is still byte-checked, so a mismatch refuses (never guesses).
-   Only the event vtable address point is not an exported symbol; it is unchanged across every validated build,
-   so it stays a constant. */
-#define RVA_EVVT    0xF3E030UL
+   260820 (Inster/Ioniq 5/Sportage/Kona). Between those builds the .text code symbols move (VBTSppReceivedDataCfm,
+   BrcmSpp_send, UIPC_Ioctl_Client, the std::function invoker/manager) while the data/rodata ones (eventHandlerMap,
+   gBrcmSppCb and the event vtable) stay put - resolving by symbol follows either. The resolved addresses are logged
+   and the receiver prologue is still byte-checked, so a mismatch refuses (never guesses): strict and fail-closed,
+   like libreceiver-lib, just not single-firmware fixed addresses (vbtd-51's code offsets differ per build).
+   The event vtable address point is the WEAK symbol _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM + 0x10 (offset-to-top + typeinfo). */
 #define EV_RECV     0x2916
 #define NSLOT 7
 #define SLOT 0xB0
@@ -176,7 +177,12 @@ static int resolve_and_find(int verbose) {
         if (t[i].out) *t[i].out = a;
         if (verbose) lg("  resolved %s -> rva %#lx", t[i].n, (unsigned long)((uintptr_t)a - BASE));
     }
-    EVVT = BASE + RVA_EVVT;
+    /* event vtable address point = _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM (WEAK) + 0x10 (offset-to-top + typeinfo ptr) */
+    void *evt = dlsym(self, "_ZTV27T_VBT_SPP_RECEIVED_DATA_CFM");
+    if (!evt || (uintptr_t)evt < BASE) { lg("LANDMARK FAIL _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM dlsym=%p (base %#lx)", evt, (unsigned long)BASE); return -1; }
+    EVVT = (uintptr_t)evt + 0x10;
+    if (verbose) lg("  resolved _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM -> rva %#lx, event vtable address point %#lx (rva %#lx)",
+                    (unsigned long)((uintptr_t)evt - BASE), (unsigned long)EVVT, (unsigned long)(EVVT - BASE));
     uint8_t pb[sizeof RECV_ORIG];
     if (sread(A_RECV, pb, sizeof pb) || memcmp(pb, RECV_ORIG, sizeof pb)) { lg("LANDMARK FAIL VBTSppReceivedDataCfm prologue"); return -1; }
     /* walk the unordered_map singly-linked node list from _M_before_begin (map+0x10) */

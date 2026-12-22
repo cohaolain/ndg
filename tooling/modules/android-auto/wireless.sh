@@ -105,7 +105,9 @@ EXP_VBT=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e334750
 EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd,70e12aed5a5b5c450ad8498dd5fcf75b2946f5f82f0d52df0a1a9f1e2d6c5561
 # Generic mode (TRY_UNTESTED=1): an AppProjection / liblinux-head-unit build not listed above may still be tried: the native
 # helper then derives what the wireless start needs at run time and refuses by itself if anything does not check out
-# (native.log "GENERIC mode"). vbtd-51 and libreceiver-lib stay strict (the vbtd bridge has fixed addresses).
+# (native.log "GENERIC mode"). vbtd-51 and libreceiver-lib stay strict: an unlisted build is refused. libreceiver-lib's
+# RVAs are byte-identical across every validated build, so the shims pin them; the vbtd bridge resolves vbtd-51's moving
+# code symbols by name and byte-checks the receiver prologue - strict and fail-closed either way, no generic derivation.
 fp_generic_ok(){ case "$1" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null;; *) return 1;; esac; }
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
 # key: payload.sh exports the per-stick one; a start from the hub / a re-arm reads the same file (on-car: a re-armed start
