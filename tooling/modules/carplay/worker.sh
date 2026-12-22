@@ -197,7 +197,9 @@ done
 chmod 755 "$STG/ndg_inject" "$STG/ndg_busybox"; chmod 644 "$STG/ndg_vbtd_bridge.so"
 # busybox picks its applet from its own name: "ndg_busybox udhcpd" fails ("applet not found"), so stage a copy named
 # busybox, as android-auto/wireless.sh does (Sportage fix).
-cp "$STG/ndg_busybox" "$STG/busybox" && chmod 755 "$STG/busybox" || { mark "REFUSED: staging busybox failed"; exit 8; }
+# Copy aside and rename: Android Auto, started alongside, may already be running its udhcpd from this very file, and
+# writing into a running program's file fails ("Text file busy"; on-car: CarPlay refused on every plug where AA won the race).
+cp "$STG/ndg_busybox" "$STG/busybox.ndgnew" && chmod 755 "$STG/busybox.ndgnew" && mv -f "$STG/busybox.ndgnew" "$STG/busybox" || { mark "REFUSED: staging busybox failed"; exit 8; }
 run 45 sh "$NDG_MODS/android-auto/bridge-ensure.sh" "$STG" "$L" "$PROJ_VBT_HASHES"
 grep -q "bridge: armed for Android Auto + CarPlay" "$L" || { mark "REFUSED: shared vbtd bridge did not validate and arm"; exit 9; }
 
