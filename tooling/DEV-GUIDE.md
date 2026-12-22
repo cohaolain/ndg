@@ -10,7 +10,9 @@ Target: Hyundai Inster EV, EUR, firmware `AX_E.EUR.S5W_L.001.001.260128`.
 ---
 
 ## 1. Platform at a glance
-- **SoC/OS:** Apollo Lake x86-64, Linux 4.1.27-abl, SMACK (permissive in our dev context).
+- **SoC/OS:** Apollo Lake x86-64, Linux 4.1.27-abl, SMACK **enforcing** (the car's audit log shows real denials, none in
+  bring-up mode). NDG runs as root with label `_`: files another app must write get label `*`; files an app creates carry
+  its label (e.g. `App::projection`).
 - **UI:** Qt **5.4.1** QML on Wayland/weston (ivi-shell). Apps are supervised by **ApplicationManager /
   AppLauncher**, *not* systemd (so `systemctl restart <app>` is invalid — kill the pid; AM respawns it).
 - **Key apps:** `AppHomeScreen` (home + split-screen widgets), `AppSetup` (Settings detail screens),
