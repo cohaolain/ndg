@@ -85,6 +85,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **3D-High preconditioning** (Maps relay and the Preconditioning page) runs with TRY_UNTESTED=1 alone: the translated
   0x0C7 / 0x4ED started an EV6's battery heater (ultragain, #4). Cluster turn-by-turn and the CAN TX hand tests on 3D-High
   still also need TRY_3D_CAN=1.
+- **Wireless Android Auto: a session that drops mid-drive now leaves its evidence in the log.** While the phone is
+  connected NDG used to stop copying the helper's logs 20 s after the first connect, so a report of "it cuts out every
+  minute or so" could not say why. Each loss is now written to the module's `log.txt` (the helper's and the Bluetooth
+  bridge's lines, the hotspot's station events, signal and retry counters, the Wi-Fi driver's kernel lines) and
+  `dlt_aa_drop.txt` (the head unit's own reason: a ByeBye from the phone, a ping timeout, a TCP or framing error), with
+  each return noted; `native.log` / `vbtd.log` are copied again at every loss and once a minute while they grow.
 
 #### Fixed
 
