@@ -37,5 +37,12 @@ For SINON, ERIS and SCOURGE, extract the build archive contents to the USB stick
   and Wi-Fi/SSH packages: if those are installed, leave NDG's start-up confirm and SSH off to avoid two of each.
 - **usb2root** runs on plug-in, from the car's own mount, so the start-up notice may already be up. Its bootstrap copies
   `poc.sh` to `/rw_data/om/boot.sh` (usb2root's design, not NDG's); NDG itself writes nothing persistent.
+  usb2root plugs in after the head unit is up, and Settings may already have been opened that boot. AppHomeScreen
+  caches the Settings grid on first open; on the eco3.0 QML tree (Ioniq 5) a grid cached before the bind is never
+  re-read, so the NDG tile stays hidden until AppHomeScreen restarts. `ndg_start()` therefore waits for the hub bind
+  and then runs NDG's `reload-homescreen.sh` once per boot, **only while parked** (gear P, speed < 1 km/h from NDG's
+  own can-rx feed; skipped if the car is moving or the feed is unavailable, so the 5-10 s screen restart never happens
+  while driving). Tested on Ioniq 5 EU `260128`: no tile after the grid was opened before the bind, tile after the
+  reload; tile without reload on a fresh boot where Settings was not opened before plug-in.
 
 All four run NDG as root with the same RAM-only behaviour.
