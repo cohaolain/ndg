@@ -81,6 +81,13 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
+- **Hotspot country documented** (**JaredReabow**, PR #17): the Android Auto / CarPlay hotspot uses Portugal's radio rules
+  unless `COUNTRY=<two letters>` is set in `ndg-projection.conf` on the stick; the Android Auto README says how to set it,
+  read it back and undo it, and a host test covers the setting. On an Australian IONIQ 5 wireless Android Auto stopped
+  reconnecting after switching from `PT` to `AU` (one eight-minute trial; whether that holds elsewhere is open).
+- **usb2root: the NDG tile appears without a manual restart** (**thewillwilson**, PR #10; Ioniq 5 / 6, EV6): if Settings
+  was opened before NDG started, the launcher reloads the home screen once per boot, only while parked. ERIS is the
+  preferred launcher for these cars and needs no reload.
 - **N Sound is louder at the top of its volume range.** 100 % was already the loudest the output can go, yet it sounded quiet
   in the car: the level sat in lows that road noise covers. Sub-bass under 50 Hz, which no car speaker plays, is now always
   removed, and above 75 % the lows are trimmed so the level goes to the range that is heard; the engines are also driven
