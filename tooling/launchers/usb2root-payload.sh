@@ -15,6 +15,9 @@ ndg_start(){
     # WHILE PARKED (gear P, speed < 1 km/h, two fresh samples of NDG's can-rx feed /tmp/.ndg_fast.json), so the
     # 5-10 s screen restart can never happen while driving. Not parked / no CAN feed: skipped for this boot.
     # Lock: at most one reload per boot (usb2root's ~60 s VarUpgrade re-fires cannot retry it).
+    # ERIS is the preferred launcher for these cars from now on (it starts NDG at boot, before Settings can be opened), so
+    # this is for usb2root installs only and may change: the likely next step is to reload only when the tile is really
+    # missing, instead of once on every boot.
     setsid sh -c '
       mkdir /tmp/.ndg_reload.lock 2>/dev/null || exit 0
       H=0; i=0
@@ -31,7 +34,8 @@ ndg_start(){
         J=$(cat "$F" 2>/dev/null)
         SP=$(printf "%s" "$J" | sed -n "s/.*\"spd\":\([0-9][0-9.]*\).*/\1/p" | head -n 1)
         PR=$(printf "%s" "$J" | sed -n "s/.*\"prnd\":\([-0-9][0-9]*\).*/\1/p" | head -n 1)
-        [ "$PR" = "1" ] && [ -n "$SP" ] && awk -v s="$SP" "BEGIN{exit !(s+0 < 1.0)}"
+        [ "$PR" = "1" ] || return 1
+        case "$SP" in 0|0.*) return 0;; *) return 1;; esac   # under 1 km/h, without awk (awk -v is unreliable on the head unit busybox; jorfermo, PR #10)
       }
       P=0; j=0
       while [ $j -lt 30 ]; do

@@ -44,5 +44,7 @@ For SINON, ERIS and SCOURGE, extract the build archive contents to the USB stick
   own can-rx feed; skipped if the car is moving or the feed is unavailable, so the 5-10 s screen restart never happens
   while driving). Tested on Ioniq 5 EU `260128`: no tile after the grid was opened before the bind, tile after the
   reload; tile without reload on a fresh boot where Settings was not opened before plug-in.
+  ERIS is preferred for these cars going forward (it needs no reload), and this step may change to reload only when the
+  tile is really missing.
 
 All four run NDG as root with the same RAM-only behaviour.
