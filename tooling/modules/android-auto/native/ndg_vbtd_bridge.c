@@ -48,14 +48,13 @@
 #include <unistd.h>
 
 #define DIR_ "/run/ndg_aa"
-#define RVA_MAP     0xF786A0UL
-#define RVA_RECV    0x490EC0UL
-#define RVA_INVOKE  0x499B40UL
-#define RVA_MANAGER 0x499B80UL
+/* Every code/data landmark is resolved at run time from vbtd-51's own exported symbols (it exports all of them,
+   GLOBAL or template-WEAK), so one build serves any S5W_L firmware that keeps these symbols - 260128/260319 and
+   260820 (Inster/Ioniq 5/Sportage/Kona), where the .text moved but the symbols did not change. The resolved
+   addresses are logged and the receiver prologue is still byte-checked, so a mismatch refuses (never guesses).
+   Only the event vtable address point is not an exported symbol; it is unchanged across every validated build,
+   so it stays a constant. */
 #define RVA_EVVT    0xF3E030UL
-#define RVA_CB      0xF80900UL
-#define RVA_SEND    0x786D50UL
-#define RVA_IOCTL   0x9231B0UL
 #define EV_RECV     0x2916
 #define NSLOT 7
 #define SLOT 0xB0
@@ -102,6 +101,7 @@ typedef void (*evfn)(void *);
 typedef long (*send_fn)(unsigned conn, unsigned char *buf, int len);
 typedef unsigned char (*ioctl_fn)(unsigned char ch, unsigned req, void *param);
 static send_fn bSend; static ioctl_fn uIoctl; static uintptr_t CB, EVVT;
+static uintptr_t A_MAP, A_RECV, A_INVOKE, A_MANAGER;   /* resolved at run time from vbtd-51's symbols */
 static volatile uintptr_t *HOOK_SLOT; static evfn ORIG_RECV; static int ARMED, VALID;
 static char PIN[24];                     /* optional bdaddr pin "aa:bb:…" (lowercase) */
 
@@ -158,31 +158,37 @@ static void recv_hook(void *ev) {
 
 static int resolve_and_find(int verbose) {
     void *self = dlopen(NULL, RTLD_NOW);
-    struct { const char *n; uintptr_t rva; void **out; } t[] = {
-        { "_ZN13VBTSppManager15eventHandlerMapE", RVA_MAP, NULL },
-        { "_ZN13VBTSppManager21VBTSppReceivedDataCfmEP16T_VBT_EVENT_BASE", RVA_RECV, NULL },
-        { "_Z12BrcmSpp_sendjPhi", RVA_SEND, (void **)&bSend },
-        { "UIPC_Ioctl_Client", RVA_IOCTL, (void **)&uIoctl },
-        { "gBrcmSppCb", RVA_CB, NULL },
+    /* Resolve every landmark from vbtd-51's own symbols and derive its address; no hardcoded per-firmware RVA.
+       The RECV prologue byte-check below is the correctness guard. */
+    struct { const char *n; uintptr_t *abs; void **out; } t[] = {
+        { "_ZN13VBTSppManager15eventHandlerMapE", &A_MAP, NULL },
+        { "_ZN13VBTSppManager21VBTSppReceivedDataCfmEP16T_VBT_EVENT_BASE", &A_RECV, NULL },
+        { "_Z12BrcmSpp_sendjPhi", NULL, (void **)&bSend },
+        { "UIPC_Ioctl_Client", NULL, (void **)&uIoctl },
+        { "gBrcmSppCb", &CB, NULL },
+        { "_ZNSt17_Function_handlerIFvP16T_VBT_EVENT_BASEEPS2_E9_M_invokeERKSt9_Any_dataOS1_", &A_INVOKE, NULL },
+        { "_ZNSt14_Function_base13_Base_managerIPFvP16T_VBT_EVENT_BASEEE10_M_managerERSt9_Any_dataRKS6_St18_Manager_operation", &A_MANAGER, NULL },
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
         void *a = dlsym(self, t[i].n);
-        if (!a || (uintptr_t)a != BASE + t[i].rva) { lg("LANDMARK FAIL %s dlsym=%p expected=%#lx", t[i].n, a, (unsigned long)(BASE + t[i].rva)); return -1; }
+        if (!a || (uintptr_t)a < BASE) { lg("LANDMARK FAIL %s dlsym=%p (base %#lx)", t[i].n, a, (unsigned long)BASE); return -1; }
+        if (t[i].abs) *t[i].abs = (uintptr_t)a;
         if (t[i].out) *t[i].out = a;
+        if (verbose) lg("  resolved %s -> rva %#lx", t[i].n, (unsigned long)((uintptr_t)a - BASE));
     }
-    CB = BASE + RVA_CB; EVVT = BASE + RVA_EVVT;
+    EVVT = BASE + RVA_EVVT;
     uint8_t pb[sizeof RECV_ORIG];
-    if (sread(BASE + RVA_RECV, pb, sizeof pb) || memcmp(pb, RECV_ORIG, sizeof pb)) { lg("LANDMARK FAIL VBTSppReceivedDataCfm prologue"); return -1; }
+    if (sread(A_RECV, pb, sizeof pb) || memcmp(pb, RECV_ORIG, sizeof pb)) { lg("LANDMARK FAIL VBTSppReceivedDataCfm prologue"); return -1; }
     /* walk the unordered_map singly-linked node list from _M_before_begin (map+0x10) */
     uintptr_t node = 0; int n = 0; HOOK_SLOT = NULL;
-    if (sread(BASE + RVA_MAP + 0x10, &node, 8)) return -1;
+    if (sread(A_MAP + 0x10, &node, 8)) return -1;
     while (node && n < 256) {
         uintptr_t nx = 0, fn = 0, mg = 0, iv = 0; uint16_t key = 0;
         if (sread(node, &nx, 8) || sread(node + 8, &key, 2) || sread(node + 0x10, &fn, 8) || sread(node + 0x20, &mg, 8) || sread(node + 0x28, &iv, 8)) { lg("map walk read fail at %#lx", (unsigned long)node); return -1; }
-        if (verbose) lg("  map node key=%#06x fn=%#lx(rva %#lx) mgr_ok=%d inv_ok=%d", key, (unsigned long)fn, (unsigned long)(fn - BASE), mg == BASE + RVA_MANAGER, iv == BASE + RVA_INVOKE);
+        if (verbose) lg("  map node key=%#06x fn=%#lx(rva %#lx) mgr_ok=%d inv_ok=%d", key, (unsigned long)fn, (unsigned long)(fn - BASE), mg == A_MANAGER, iv == A_INVOKE);
         if (key == EV_RECV) {
-            if (mg != BASE + RVA_MANAGER || iv != BASE + RVA_INVOKE) { lg("REFUSE: 0x2916 node is not a plain-fnptr std::function"); return -1; }
-            if (fn != BASE + RVA_RECV && fn != (uintptr_t)recv_hook) { lg("REFUSE: 0x2916 handler is %#lx (neither vendor nor ours) - another hook present?", (unsigned long)fn); return -1; }
+            if (mg != A_MANAGER || iv != A_INVOKE) { lg("REFUSE: 0x2916 node is not a plain-fnptr std::function"); return -1; }
+            if (fn != A_RECV && fn != (uintptr_t)recv_hook) { lg("REFUSE: 0x2916 handler is %#lx (neither vendor nor ours) - another hook present?", (unsigned long)fn); return -1; }
             HOOK_SLOT = (volatile uintptr_t *)(node + 0x10);
         }
         node = nx; n++;
