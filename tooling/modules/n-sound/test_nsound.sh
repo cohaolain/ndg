@@ -122,7 +122,7 @@ awk -v a="$r0" -v b="$r3" 'BEGIN{exit !(b > a * 1.4)}' && ok "punch 3 is denser 
 for u in 0 2; do
   b1=$(NS_SETTINGS=/nonexistent NSOUND_VOL=75 NSOUND_PUNCH=$u "$B" render demo "$T/b75.wav" 0 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
   b2=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=$u "$B" render demo "$T/b100.wav" 0 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
-  echo "$b1 $b2" | awk '{exit !($4 > $2 * 1.3 && $3 < $1 + 0.03)}' && ok "top of the range: 100 % is louder than 75 % (= the old 100 %) at the same peak, punch $u (peak rms: $b1 -> $b2)" || ko "top of the range, punch $u: $b1 -> $b2"
+  echo "$b1 $b2" | awk '{exit !($4 > $2 * 1.1 && $3 < $1 + 0.03)}' && ok "top of the range: 100 % is louder than 75 % (= the old 100 %) at the same peak, punch $u (peak rms: $b1 -> $b2)" || ko "top of the range, punch $u: $b1 -> $b2"
 done
 v9=$(NS_SETTINGS=/nonexistent NSOUND_VOL=150 "$B" render demo "$T/v150.wav" 0 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p'); v1=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 "$B" render demo "$T/v100.wav" 0 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p')
 [ "$v9" = "$v1" ] && ok "NSOUND_VOL above 100 is clamped to 100" || ko "vol 150 rms $v9 vs 100 $v1"

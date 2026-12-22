@@ -103,9 +103,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   preferred launcher for these cars and needs no reload.
 - **N Sound is louder at the top of its volume range.** 100 % was already the loudest the output can go, yet it sounded quiet
   in the car: the level sat in lows that road noise covers. Sub-bass under 50 Hz, which no car speaker plays, is now always
-  removed, and above 75 % the lows are trimmed so the level goes to the range that is heard; the engines are also driven
-  harder. 75 % is the old 100 %. On the demo the new 100 % is about +3 dB louder with punch Medium and +4.5 dB with punch
-  off, at the same peak. Brighter and rougher. Not yet heard on the car.
+  removed, and above 75 % the lows are trimmed so the level goes to the range that is heard. 75 % is the old 100 %. On the
+  demo the new 100 % is a little over 1 dB louder at the same peak, and brighter. (A first version also drove the engines
+  harder at the top of the range: on the car that sounded distorted, so it is off.)
 - **N Sound: Electric+ always plays without punch.** Punch removed its low hum and turned the chord pad harsh.
 - **Cluster turn-by-turn: "continue onto <road>" steps show the straight-on arrow**, as Maps draws them. They showed "route
   active, no turn" (670 m of it on one drive, with Maps showing the arrow and lanes).
@@ -122,6 +122,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Wireless CarPlay did not start when Android Auto got going first.** Both start at plug and share one staged copy of
+  BusyBox; CarPlay rewrote that file in place, which fails while Android Auto's DHCP server is running from it, and the
+  CarPlay worker then stopped ("staging busybox failed"). It now writes a new file and renames it over the old one.
 - **CarPlay:** no more projection crash on long drives (song progress no longer re-sent to the car several times a
   second), quicker first connection, and the car no longer connects before the CarPlay receiver is up (e.g. after the
   reverse camera) or gets stuck on a stale Bluetooth link. Ported from **LocalPaperAI**'s addioCable.

@@ -454,13 +454,14 @@ static void reverb(double *L, double *R){
      is at 80-400 Hz), and at 80 Hz it cost the idle 3 dB, so it stays at 50 Hz: only what is truly not played;
    - the volume setting is stretched above 50 % (vol_eff: 50 -> 50, 75 -> the old 100, 100 -> half as much again). Over that
      last quarter the lows below TRIM_HZ are trimmed by up to TRIM_DB against everything above (the limiter gives the
-     level back to the audible range) and the engines' saturator is driven up to (1 + TOP_DRIVE) x harder.
+     level back to the audible range). The engines' saturator could also be driven up to (1 + TOP_DRIVE) x harder there:
+     off since the car test (see TOP_DRIVE).
    Same peak. Electric+: its own gentler numbers, and never any saturation. */
 #define SUB_HZ 50.0
 #define SUB_HZ_SY 50.0
 #define TRIM_HZ 900.0
 #define TRIM_DB 9.0
-#define TOP_DRIVE 1.0
+#define TOP_DRIVE 0.0   /* extra saturator drive at the top of the range. Was 1.0 (drive doubled by 100 %): on-car 2026-12-22 "distorted"; the demo's loud passages had a 1.4 dB crest factor, close to a square wave (3.4 dB at 75 %) */
 #define TRIM_HZ_SY 450.0
 #define TRIM_DB_SY 12.0
 static double vol_eff(void){ return S.vol <= 50 ? S.vol : 2.0 * S.vol - 50; }
@@ -601,7 +602,7 @@ static void sample(double *oL, double *oR){
   if (pkk * E.lim > 0.97 * ce) E.lim = 0.97 * ce / pkk; else E.lim += (1.0 - E.lim) * (1.0 / (0.12 * SR));
   yL *= E.lim; yR *= E.lim;
   { /* punch: drive the limited signal into a tanh saturator (denser and louder at the same peak; an engine takes the added
-       harmonics well). From 30 % volume up, full punch drive at 75 %; the top of the volume range drives it further (also with punch off). */
+       harmonics well). From 30 % volume up, full punch drive at 75 %; TOP_DRIVE > 0 would drive it further at the top of the volume range (also with punch off). */
     static const double DR[5] = { 1, 1.8, 2.8, 4.0, 5.5 };
     double dr = 1 + (DR[pu] - 1) * clampd((ve - 30) / 70.0, 0, 1), c9 = 0.97 * ce;
     if (!p->synth) dr *= 1 + TOP_DRIVE * bo;

@@ -160,11 +160,13 @@ On-car: punch "completely destroys" Electric+; "100 % is still not loud enough, 
     only about a quarter of the level, and a cut at 80 Hz took 3 dB off the idle for no gain at the top. Most of the level sits
     at 80-400 Hz, audible in a quiet car, covered by road noise.
   - the volume scale is stretched above 50 %: 50 = as before, 75 = the old 100, and from 75 to 100 the lows below 900 Hz are
-    trimmed by up to 9 dB against everything above (the limiter gives that level to the mids) while the engines' saturator
-    drive doubles. Electric+ has no saturator: 450 Hz, up to 12 dB.
-  Host renders, demo, N 2.0T, the new 100 % against the old 100 %: punch 2 +2.7 dB loudness (K-weighted), 400-1500 Hz +3 dB,
-  1.5-5 kHz +9 dB; punch off +4.6 dB. Electric+ +1.2 dB overall, 400-1500 Hz +6 dB, 1.5-5 kHz +11 dB. Same peak.
-  (A first version offered this as 110-150 %; the owner preferred 100 % to simply be the loudest.) Not yet heard on the car.
+    trimmed by up to 9 dB against everything above (the limiter gives that level to the mids). Electric+: 450 Hz, up to 12 dB.
+  The first version also doubled the engines' saturator drive by 100 %. On the car (2026-12-22) that sounded distorted, and
+  the render agrees: in the demo's loud passages the crest factor fell to 1.4 dB, close to a square wave (3.4 dB at the old
+  100 %). The extra drive is off (`TOP_DRIVE` 0): 100 % has the saturation of the old 100 % (3.0 dB), only brighter.
+  Host renders, demo, RMS, 100 % against 75 % (the old 100 %): N 2.0T +1.2 dB with punch 2, +1.4 dB with punch off;
+  Electric+ +0.5 dB. Same peak. The output is at its ceiling: more loudness than this costs distortion.
+  (A first version offered this as 110-150 %; the owner preferred 100 % to simply be the loudest.)
 
 ## v3 (after the second on-car listen)
 On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+ "a buzz hum", the engine start "feels disconnected",
