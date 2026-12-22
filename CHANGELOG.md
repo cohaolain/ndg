@@ -90,6 +90,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
+- **ADAS event log: the front camera's other status fields.** Besides the lane-system warning code, the CAN decoder now
+  logs the camera's fusion state, forward collision assist fail info and status, speed limit sign recognition status and
+  driver attention warning status when they change (layouts from opendbc's `hyundai_can.dbc`; they fit the Inster's
+  frames, the value meanings are not published). When the camera reports itself unavailable, e.g. a misted windscreen
+  on a cold morning, all of them change at once and the cluster shows one warning per function.
 - **Hotspot country documented** (**JaredReabow**, PR #17): the Android Auto / CarPlay hotspot uses Portugal's radio rules
   unless `COUNTRY=<two letters>` is set in `ndg-projection.conf` on the stick; the Android Auto README says how to set it,
   read it back and undo it, and a host test covers the setting. On an Australian IONIQ 5 wireless Android Auto stopped

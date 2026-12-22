@@ -249,7 +249,7 @@ static void car_eval(void){
 static const char *p_adas = "/tmp/.ndg_adas.json";
 typedef struct { int ok; int acc_main, acc_mode, vset, gap, obj, objst, alert, info, stopreq, vsmw;
   double objdist, objrel, objlat; int ldws, syswarn, ldwl, ldwr, hba, fcwreq, act, toiflt; double lkastq;
-  double drvtq; int mdpstoi; int crsw, crmain; uint8_t fca[8]; int fca_ok; long t_lfa_on; int lfa_n; long lfa_ms; } adas_t;
+  double drvtq; int mdpstoi; int crsw, crmain; uint8_t fca[8]; int fca_ok; int fusion, fcwusm, fcafail, fcastat, tsrst, daw, cam_ok, tsr_ok; long t_lfa_on; int lfa_n; long lfa_ms; } adas_t;
 static adas_t A, A0; static int A0set;
 /* FAST feed: chassis + ADAS numbers for the Speed/ADAS pages, written every 100 ms to a ~300-byte file so the
    QML (interpreter-only JS on the car) needs no big-JSON parse or row search. Decodes: drive-checked. */
@@ -317,6 +317,19 @@ static void adas_diff(void){
   if (A.hba!=A0.hba) adas_ev("High beam assist lamp %s", A.hba?"on":"off");
   if (A.fcwreq!=A0.fcwreq && A.fcwreq) adas_ev("FCW brake-assist request (LKAS11)");
   if (A.toiflt!=A0.toiflt && A.toiflt) adas_ev("Lane steering FAULT flag");
+  /* The front camera's other status fields (opendbc hyundai_can.dbc LKAS11 / FCA11 / LKAS12; the layouts fit this car's bytes,
+     the value meanings are not published). On-car 2026-12-22, one cold morning: lane warning 0 -> 14, fusion 0 -> 1, FCW setting
+     1 -> 7, FCA fail info 0 -> 1, sign recognition 0 -> 2 (speed limit FF) and attention 5 -> 13, all within 5 ms: the camera
+     declaring itself unavailable, which the cluster shows as one warning per function. */
+  if (A.cam_ok && A0.cam_ok){
+    if (A.fusion!=A0.fusion) adas_ev("Front camera fusion state %d -> %d", A0.fusion, A.fusion);
+    if (A.fcwusm!=A0.fcwusm && (A.fcwusm==7 || A0.fcwusm==7)) adas_ev("Front camera FCW setting display %d -> %d (7 seen with the camera unavailable)", A0.fcwusm, A.fcwusm); }
+  if (A.fca_ok && A0.fca_ok){
+    if (A.fcafail!=A0.fcafail) adas_ev("Forward collision assist FAIL info %d -> %d", A0.fcafail, A.fcafail);
+    if (A.fcastat!=A0.fcastat) adas_ev("Forward collision assist status %d -> %d", A0.fcastat, A.fcastat); }
+  if (A.tsr_ok && A0.tsr_ok){
+    if (A.tsrst!=A0.tsrst) adas_ev("Speed limit sign recognition status %d -> %d", A0.tsrst, A.tsrst);
+    if (A.daw!=A0.daw) adas_ev("Driver attention warning status %d -> %d", A0.daw, A.daw); }
   if (A.act && !A0.act){ A.t_lfa_on=now_ms(); A.lfa_n++; }
   if (!A.act && A0.act && A.t_lfa_on) A.lfa_ms += now_ms()-A.t_lfa_on;
   if (A.fca_ok && A0.fca_ok){ int ch=0; for (int k=0;k<8;k++) if (k!=4 && k!=7 && A.fca[k]!=A0.fca[k]) ch=1;   /* b4/b7 = counter/checksum */
@@ -392,19 +405,19 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
               A.objst=(u>>22)&3; A.objdist=((u>>33)&0x7ff)*0.1; A.objrel=((u>>44)&0xfff)*0.1-170.0; A.objlat=((u>>24)&0x1ff)*0.1-20.0;   /* m, m/s, m */ adas_diff(); return;   /* SCC11 */
   case 0x421: NEED(fam < 2); A.vsmw=(u>>4)&3; A.acc_mode=(u>>13)&3; A.stopreq=(u>>15)&1; adas_diff(); return;              /* SCC12 */
   case 0x340: NEED(fam < 2); A.ldws=(u>>2)&15; A.syswarn=(u>>6)&15; A.ldwl=(u>>10)&3; A.ldwr=(u>>12)&3; A.hba=(u>>14)&1; A.fcwreq=(u>>15)&1;
-              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; adas_diff(); return;          /* LKAS11 */
+              A.lkastq=((u>>16)&0x7ff)*0.0078125-8.0; A.act=(u>>27)&1; A.toiflt=(u>>28)&1; A.fusion=(u>>45)&3; A.fcwusm=(u>>56)&7; A.cam_ok=1; adas_diff(); return;          /* LKAS11 */
   case 0x251: NEED(fam < 2); A.drvtq=(u&0x7ff)*0.0078125-8.0; A.mdpstoi=(u>>13)&1; return;                                 /* MDPS12 */
   case 0x2B0: NEED(fam < 2); F.steer=(int16_t)(u&0xffff)*0.1; F.ok_s=1; return;                                           /* SAS11 angle, +left */
   case 0x386: NEED(fam < 2); for (int k=0;k<4;k++) F.w[k]=((u>>(16*k))&0x3fff)*0.03125; F.ok_w=1; return;                 /* WHL_SPD11 FL FR RL RR */
   case 0x220: NEED(fam < 2); F.lat=(u&0x7ff)*0.01-10.23; F.lon=((u>>13)&0x7ff)*0.01-10.23; F.yaw=((u>>40)&0x1fff)*0.01-40.95; F.ok_e=1; return;  /* ESP12 */
-  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
+  case 0x38D: NEED(fam < 2); for (int k=0;k<8;k++) A.fca[k]=d[k]; A.fcafail=(u>>32)&7; A.fcastat=(u>>18)&3; A.fca_ok=1; adas_diff(); return;                         /* FCA11 raw */
   case 0x4F1: NEED(fam < 2); A.crsw=u&7; A.crmain=(u>>3)&1;
               F.spd=((unsigned)(u>>8)&0x1ff)*0.5; F.ok_v=1; fast_seen=1;
               put(SPD1, ((unsigned)(u>>8)&0x1ff)*0.5, "can1:4F1");     /* CLU11 CF_Clu_Vanz (opendbc layout, fits) */
               put(SPDU1, (u>>17)&1, "can1:4F1"); return;
   case 0x50C: NEED(fam < 2); put(DTE1, (u>>24)&0x3ff, "can1:50C"); return;  /* CLU13 CF_Clu_DTE (opendbc, == 0x56A B7) */
   case 0x5B0: NEED(fam < 2); v = u & 0xffffff; if (v != 0xffffff) put(ODO1, v*0.1, "can1:5B0"); return;  /* CLU12 odometer */
-  case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
+  case 0x53E: NEED(fam < 2); put(TSR, (u>>16)&0xff, "can1:53E"); A.tsrst=(u>>12)&3; A.daw=(u>>40)&15; A.tsr_ok=1; adas_diff(); return;    /* LKAS12 CF_Lkas_TsrSpeed_Display_Clu */
   /* preconditioning (on-car, one full cycle; PRECONDITIONING.md s4.1). 10 Hz, unlike the can0 0x55E/0x57E. */
   case 0x4E2: NEED(fam == 0); v = B(7);                                /* 0x06 idle -> 0x19 armed (nav to charger) -> 0x59 heating */
               put(PCST, (v & 0x40) ? 2 : ((v & 0x18) == 0x18 ? 1 : 0), "can1:4E2"); return;
