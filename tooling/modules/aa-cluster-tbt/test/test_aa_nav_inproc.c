@@ -124,5 +124,45 @@ int main(int argc, char **argv){
   OK(*(const unsigned char*)(B+0xf2e76)==0x06,"re-arm: AAP 1.6 again");
   cmd("aap16 off"); OK(*(const unsigned char*)(B+0xf2e76)==0x05 && logcount("factory 1.5 restored")>=1,"'aap16 off' restores 1.5 at once (applies to the next connection)");
 
+  /* ---- AA_NAV_LATEST (untested experiment): newest protocol + unknown messages logged and discarded, through the REAL
+     MessageRouter::routeMessage (its GOT slot, as ChannelManager::queueIncoming calls it) on a fake router that maps
+     channel 7 to a live factory NavigationStatusEndpoint. The fake has no ChannelManager (router+0x8f8 = NULL): the
+     factory sendUnexpectedMessage would crash on it, so a clean return proves the message never got that far. */
+  { uintptr_t mr_orig=B+0xd3200, ux_orig=B+0xd3120; const unsigned char *vm=(const unsigned char*)(B+0xf2e6e), *vn=(const unsigned char*)(B+0xf2e76);
+    OK(*(uintptr_t*)(B+0x417840)==mr_orig && *(uintptr_t*)(B+0x4177e0)==ux_orig && *vm==1 && logcount("UNHANDLED")==0,
+       "default: the two MessageRouter GOT slots hold the factory functions, major version byte 1");
+    cmd("aap16 on"); cmd("latest on");
+    OK(*vm==6 && *vn==2 && logcount("AA version request now 6.2")==1,"'latest on': version request 6.2 (major byte 01 -> 06, minor -> 02)");
+    OK(*(uintptr_t*)(B+0x417840)!=mr_orig && *(uintptr_t*)(B+0x4177e0)!=ux_orig && logcount("HOOK INSTALLED GOT sendUnexpectedMessage")==1 &&
+       logcount("HOOK INSTALLED GOT MessageRouter::routeMessage")==1,"'latest on': routeMessage + sendUnexpectedMessage slots hooked");
+    r=ios(m,&chn); void *w3=*(void**)(m+0x80128), *ep3=w3?*(void**)((char*)w3+0x10):NULL;
+    OK(ep3 && *(uintptr_t*)ep3==B+0x40aa80 && ((unsigned char*)ep3)[0x1c]==0,"a live factory endpoint for the router test (%p)",ep3);
+    if (!ep3) return 1;
+    unsigned char *rt=calloc(1,0x1000); memset(rt,0xff,256); rt[7]=0; *(void**)(rt+0x100)=ep3;
+    typedef int (*mr_t)(void*, unsigned char, const sp_t*); mr_t mr=(mr_t)*(uintptr_t*)(B+0x417840);
+    static uint8_t mb[64]; int cnt=1; iobuf_t io={mb,sizeof mb,5,9}; sp_t sp={&cnt,&io};
+    /* the phone's answer for this connection, through the hooked slot; status ff ff: the factory then skips its app callback */
+    typedef unsigned long (*hv_t)(void*, void*, unsigned long); hv_t hv=(hv_t)*(uintptr_t*)(B+0x419958);
+    unsigned char *ctl=calloc(1,0x400); unsigned char ans[6]={0,6,0,2,0xff,0xff}; hv(ctl,ans,6);
+    OK(logcount2("AA VERSION: head unit asked for 6.2, the phone answered 6.2","logged (UNHANDLED) and discarded")==1,"the phone's answer to a 6.2 request switches the discard on for this connection");
+    mb[5]=0x80; mb[6]=0x03; mb[7]=0x08; mb[8]=0x01;
+    OK(mr(rt,7,&sp)==0 && logcount("UNHANDLED ch=")==0,"a known message (0x8003) through the router: handled, nothing logged as unhandled");
+    mb[5]=0x80; mb[6]=0x14; mb[7]=0x08; mb[8]=0x01;
+    int rr=mr(rt,7,&sp);
+    OK(rr==0 && logcount2("UNHANDLED ch=7 type=0x8014 len=2 #1","DISCARDED")==1 && logcount2("UNHANDLED ch=7 type=0x8014","fields: 1:1")==1,
+       "unknown 0x8014: the endpoint answers 'unexpected', the router's reply to the phone is replaced by a log line + discard (rc %d)",rr);
+    for (int i=0;i<12;i++) mr(rt,7,&sp);
+    OK(logcount("UNHANDLED ch=7 type=0x8014")==4,"repeats are counted, not logged every time (#1 #2 #3 #10: %d lines for 13 messages)",logcount("UNHANDLED ch=7 type=0x8014"));
+    cmd("latest off");
+    OK(*vm==1 && *vn==6 && *(uintptr_t*)(B+0x4177e0)!=ux_orig && logcount("UNHANDLED hooks kept")>=1,
+       "'latest off': the request is 1.6 again; the hooks stay while the connection that asked for 6.2 lives");
+    OK(mr(rt,7,&sp)==0,"that connection's unknown messages are still discarded");
+    unsigned char ans2[6]={0,1,0,7,0xff,0xff}; hv(ctl,ans2,6);        /* next connection: asked 1.6, answered 1.7 */
+    cmd("latest off");
+    OK(*(uintptr_t*)(B+0x417840)==mr_orig && *(uintptr_t*)(B+0x4177e0)==ux_orig && logcount("HOOK REMOVED GOT sendUnexpectedMessage")==1,
+       "after the next connection (1.x): both MessageRouter slots are back to the factory functions");
+    cmd("latest on"); cmd("disarm");
+    OK(*vm==1 && *vn==5 && *(uintptr_t*)(B+0x417840)==mr_orig && *(uintptr_t*)(B+0x4177e0)==ux_orig,"latest on, then disarm with no 6.x connection: factory 1.5 and factory slots restored"); }
+
   printf("== inproc: %d passed, %d failed ==\n",pass,fail);
   return fail?1:0; }

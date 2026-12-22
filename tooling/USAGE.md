@@ -84,7 +84,9 @@ Your choices persist **on the USB stick**, never on the car: `ndg-settings.conf`
   older layout from the first drive).
   `AA_NAV_AAP16` (1 = ask the phone for AA protocol 1.6, RAM-only one byte in the AA library, so it sends destination
   distance/ETA, lanes, waypoints; 0 = factory 1.5), `AA_NAV_RICH` (0; 1 = experiment: ask for 1.7 instead of 1.6 to see whether
-  the phone then sends more than one upcoming step or new fields), `AA_NAV_DUMP` (4000 = newer guidance messages logged decoded to aa_nav.log; 0 = off).
+  the phone then sends more than one upcoming step or new fields), `AA_NAV_LATEST` (0; UNTESTED, needs `TRY_UNTESTED=1`: 1 = ask
+  for the newest AA protocol the phone knows, 6.2, and log + discard the message types the car's 1.5 receiver has no handler
+  for, `UNHANDLED` lines in aa_nav.log), `AA_NAV_DUMP` (4000 = newer guidance messages logged decoded to aa_nav.log; 0 = off).
 - Current keys: `AA_WIRELESS_AUTO` (0; 1 = AA starts at plug, first thing), `AA_EV_MODEL` (1), `AA_DPI` (240; any 120-320 via
   the AA page presets + −/+), `AA_CLUSTER_TBT` (0), `AA_PRECOND` (0 off / 1 AA destination looks like a charger / 2 any AA
   destination: Maps → battery preconditioning while driving), `AA_PRECOND_CONN` (3 ultra-fast DC; 2 DC; 1 AC),

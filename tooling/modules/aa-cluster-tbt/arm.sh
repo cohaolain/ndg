@@ -20,6 +20,10 @@
 #   ETA, lanes, waypoints), wired and wireless. AA_TBT_VER16=1 (old: via the wireless helper only) is no longer needed.
 #   Stick setting AA_NAV_RICH (default 0): 1 = ask for 1.7 instead of 1.6 (experiment: does the phone then send more than one
 #   step / new fields? The receiver logs MULTI-STEP / NEW FIELD lines; features/aa-cluster-tbt/AA-NAV-PROTOCOL.md).
+#   Stick setting AA_NAV_LATEST (default 0, UNTESTED: only with TRY_UNTESTED=1): 1 = ask for the newest Android Auto protocol
+#   the phone knows (6.2) instead; the receiver then logs (UNHANDLED) and discards the message types the car's 1.5 receiver
+#   has no handler for, instead of the factory "unexpected message" reply that makes the phone end the session.
+#   AA_NAV_VER=M.m (environment, developer): another version above 1.7 for that experiment (which step breaks?).
 . "$(dirname "$0")/../_common.sh"
 BIN="$NDG_CODE/bin"; SO=aa_nav.so
 # 260128, 260319, 240710 (community: an Ioniq 5 AU owner's binaries; every landmark validated, 7/7 hooks armed)
@@ -86,9 +90,13 @@ command -v chsmack >/dev/null 2>&1 && for _f in "$CONF" "$SLOG" "$SLOG.1" "$REC"
 setv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
 AAP16=$(setv AA_NAV_AAP16); AAP16=${AAP16:-${AA_NAV_AAP16:-1}}     # stick setting; default 1 = ask the phone for AAP 1.6 (rich nav)
 RICH=$(setv AA_NAV_RICH); RICH=${RICH:-${AA_NAV_RICH:-0}}           # stick setting; 1 = ask for 1.7 instead (experiment: more steps / new fields?)
+LATEST=$(setv AA_NAV_LATEST); LATEST=${LATEST:-${AA_NAV_LATEST:-0}}   # stick setting, UNTESTED: 1 = newest protocol (6.2) + discard unknown messages
+if [ "$LATEST" = 1 ] && [ "$(setv TRY_UNTESTED)" != 1 ]; then LATEST=0; echo "  AA_NAV_LATEST=1 ignored: untested, needs TRY_UNTESTED=1 (NDG Settings > Untested features)" >>"$L"; fi
+case "${AA_NAV_VER:-}" in [1-9].[0-9]|[1-9].[0-9][0-9]) VERX=$AA_NAV_VER;; *) VERX="";; esac
 RAWN=${AA_NAV_RAWLOG:-600}; [ "$RICH" = 1 ] && RAWN=${AA_NAV_RAWLOG:-5000}  # the 1.7 experiment records the raw phone packets
 { echo "AA_NAV_START=${AA_NAV_START:-1}"; echo "AA_NAV_RAWLOG=$RAWN"; echo "AA_NAV_AUTOARM=1"; echo "AA_NAV_CREATE=1"
-  echo "AA_NAV_AAP16=$AAP16"; echo "AA_NAV_RICH=$RICH"; echo "AA_NAV_DUMP=${AA_NAV_DUMP:-4000}"; } > "$CONF"
+  echo "AA_NAV_AAP16=$AAP16"; echo "AA_NAV_RICH=$RICH"; echo "AA_NAV_DUMP=${AA_NAV_DUMP:-4000}"
+  echo "AA_NAV_LATEST=$LATEST"; [ -n "$VERX" ] && echo "AA_NAV_VER=$VERX"; } > "$CONF"
 : >>"$SLOG"; : >>"$SLOG.1"; [ -f "$REC" ] || : > "$REC"; [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo "$FIFO"; }
 chmod 666 "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO" 2>/dev/null     # the receiver alternates between the two log files
 command -v chsmack >/dev/null 2>&1 && chsmack -a '*' "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO" >>"$L" 2>&1

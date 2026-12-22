@@ -29,6 +29,17 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### New
 
+- **Android Auto newest-protocol experiment** (`AA_NAV_LATEST`, untested, off by default; needs "Untested features" and
+  Developer tools: Android Auto page › "Android Auto 1.7 experiment" card, second switch): the head unit's Android Auto
+  receiver is Google's library version 1.5 and asks the phone for protocol 1.5 (NDG: 1.6). With the switch on it asks for
+  the newest version the phone knows (6.2 as of Android Auto 18.2). Reading the phone app shows which version turns on
+  what: 4.5 the phone key opens the dialler directly, 5.0 audio without acknowledgements, 5.1 / 6.0 new audio / video
+  "media options" messages, 6.0 parked video apps (YouTube; also needs Android 17 and Google's own rollout on the phone).
+  The 1.5 receiver answers a message type it does not know with "unexpected message", and the phone then ends the
+  session; in this mode NDG logs such a message instead (`UNHANDLED` lines in `aa_nav.log`: channel, type, length, the
+  first three of each kind with their bytes) and discards it. Sessions that asked for 1.x keep the factory behaviour.
+  RAM-only, applies from the next phone connection. Never tried on a car: Android Auto may fail to start or misbehave
+  with it; switch it off again if so. `AA_NAV_VER=M.m` (developer, environment) asks for another version above 1.7.
 - **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
   the engine could sit at full level and still be quieter than music, because most of that level was in lows that door
   speakers and road noise hide. Brightness (Low / Medium / High) trims those lows and opens the exhaust so the level goes

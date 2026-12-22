@@ -817,6 +817,8 @@ static void cmd_ver16(int on) {
     b = (uintptr_t)f - 0xF2E30;
     uint8_t cur[4]; if (sread(b + 0xF2E73, cur, 4)) { lg("ver16: read fail"); return; }
     if (!(cur[0] == 0xc6 && cur[1] == 0x40 && cur[2] == 0x05 && (cur[3] == 0x05 || cur[3] == 0x06))) { lg("ver16: REFUSED context bytes %02x %02x %02x %02x", cur[0], cur[1], cur[2], cur[3]); return; }
+    /* the major byte (c6 40 03 01 @0xF2E6B): the nav receiver's AA_NAV_LATEST experiment sets it above 1; then the minor is not ours */
+    uint8_t mj[4]; if (sread(b + 0xF2E6B, mj, 4) || !(mj[0] == 0xc6 && mj[1] == 0x40 && mj[2] == 0x03 && mj[3] == 0x01)) { lg("ver16: REFUSED, the major version byte is not 1 (%02x %02x %02x %02x): left to the nav receiver", mj[0], mj[1], mj[2], mj[3]); return; }
     uint8_t want = on ? 6 : 5;
     if (cur[3] == want) { lg("ver16: already minor=%d", want); return; }
     uintptr_t pg = (b + 0xF2E76) & ~0xFFFUL;

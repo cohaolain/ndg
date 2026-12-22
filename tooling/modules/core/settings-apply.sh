@@ -29,7 +29,7 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
 OLD_DBG=$(get DEBUG_TOOLS)
-OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH)
+OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_LATEST=$(get AA_NAV_LATEST); OLD_UNT=$(get TRY_UNTESTED)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
@@ -110,6 +110,14 @@ if [ "$(get AA_NAV_RICH)" != "$OLD_RICH" ] && [ -p /tmp/aa_nav.cmd ]; then
   ( printf 'rich %s\n' "$_r" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _rp=$!   # no reader -> killed after 5 s
   ( sleep 5; kill "$_rp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
   echo "AA 1.7 experiment: rich $_r handed to the receiver (applies from the next phone connection)" >>"$L"
+fi
+# AA_NAV_LATEST (UNTESTED experiment: newest AA protocol + discard unknown messages; only with TRY_UNTESTED=1): same pipe
+_lw=off; [ "$(get AA_NAV_LATEST)" = 1 ] && [ "$(get TRY_UNTESTED)" = 1 ] && _lw=on
+_lo=off; [ "$OLD_LATEST" = 1 ] && [ "$OLD_UNT" = 1 ] && _lo=on
+if [ "$_lw" != "$_lo" ] && [ -p /tmp/aa_nav.cmd ]; then
+  ( printf 'latest %s\n' "$_lw" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _lp=$!   # no reader -> killed after 5 s
+  ( sleep 5; kill "$_lp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
+  echo "AA newest-protocol experiment: latest $_lw handed to the receiver (applies from the next phone connection)" >>"$L"
 fi
 [ $RC = 1 ] && { ( unset NDG_NO_SBUS; sh "$NDG_MODS/android-auto/restart-projection.sh" ) >/dev/null 2>&1 </dev/null & echo "restart projection started: it re-arms every enabled feature" >>"$L"; }
 # CarPlay -> cluster (CP_CLUSTER_TBT, UNTESTED feature, needs TRY_UNTESTED=1 too): while the CarPlay worker runs, make sure
