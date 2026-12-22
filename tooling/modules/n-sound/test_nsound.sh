@@ -119,6 +119,13 @@ echo "== 8. v3.3: punch, headroom, cruise =="
 r0=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=0 "$B" render demo "$T/u0.wav" 3 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p')
 r3=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=3 "$B" render demo "$T/u3.wav" 3 2>&1 | sed -n 's/.*rms \([0-9.]*\).*/\1/p')
 awk -v a="$r0" -v b="$r3" 'BEGIN{exit !(b > a * 1.4)}' && ok "punch 3 is denser / louder at 100 %: rms $r3 vs $r0 (punch 0)" || ko "punch: $r3 vs $r0"
+for u in 0 2; do
+  b1=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=$u "$B" render demo "$T/b100.wav" 0 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
+  b2=$(NS_SETTINGS=/nonexistent NSOUND_VOL=150 NSOUND_PUNCH=$u "$B" render demo "$T/b150.wav" 0 2>&1 | sed -n 's/.*peak \([0-9.]*\), rms \([0-9.]*\).*/\1 \2/p')
+  echo "$b1 $b2" | awk '{exit !($4 > $2 * 1.3 && $3 < $1 + 0.03)}' && ok "boost: 150 % is louder than 100 % at the same peak, punch $u (peak rms: $b1 -> $b2)" || ko "boost punch $u: $b1 -> $b2"
+done
+NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=0 "$B" render demo "$T/e0.wav" 7 2>/dev/null; NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_PUNCH=4 "$B" render demo "$T/e4.wav" 7 2>/dev/null
+cmp -s "$T/e0.wav" "$T/e4.wav" && ok "Electric+ ignores punch (punch 4 = punch 0, bit for bit)" || ko "Electric+ changes with punch"
 p6=$(NS_SETTINGS=/nonexistent NSOUND_VOL=100 NSOUND_HEADROOM=6 "$B" render demo "$T/h6.wav" 3 2>&1 | sed -n 's/.*peak \([0-9.]*\).*/\1/p')
 awk -v p="$p6" 'BEGIN{exit !(p < 0.50)}' && ok "NSOUND_HEADROOM=6 keeps the peak under -6 dBFS ($p6)" || ko "headroom 6: peak $p6"
 awk 'BEGIN{print "# t_ms\tspd\ttq\tmkw\trgl\tap\tbrk\tlon"; for (i = 0; i < 40000; i += 50){ t = i / 1000

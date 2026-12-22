@@ -95,7 +95,7 @@ Your choices persist **on the USB stick**, never on the car: `ndg-settings.conf`
   Android Auto page.
 - Battery preconditioning (both builds): `PRECOND_MIN` (15; 5,10,15,20,30), `PRECOND_KM` (0 = same as the minutes; 5-50),
   `PRECOND_CONN` (3 ultra; 2 DC; 1 AC).
-- N Sound (full build): `NSOUND_AUTO` (0), `NSOUND_PROFILE` (0-7), `NSOUND_VOL` (50, 10-100 %), `NSOUND_POPS` (1; 0 off, 2 wild),
+- N Sound (full build): `NSOUND_AUTO` (0), `NSOUND_PROFILE` (0-7), `NSOUND_VOL` (50, 10-150 %; above 100 = boost), `NSOUND_POPS` (1; 0 off, 2 wild),
   `NSOUND_SHIFTS` (1), `NSOUND_PADDLE` (1), `NSOUND_FLY` (2; 1 light, 3 heavy), `NSOUND_SILENCE` (0; 1 = Sounds of Nature silent while N Sound plays: pick it as the media source so the head unit opens its audio output with no music playing), `NSOUND_IDLE_S` (20 s, 0 = never), `NSOUND_MAXKMH` (0 = no limit), `NSOUND_DEV`
   (0 main_mixer, 1 media_mixer). Applied live (the synth re-reads them every 1 s).
 - Reading it from another module: `sed -n 's/^CP_DPI=\([0-9]*\).*/\1/p' /tmp/.ndg_settings.conf` (RAM copy made at plug).

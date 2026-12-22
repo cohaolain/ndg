@@ -116,7 +116,7 @@ Status files: `/tmp/.ndg_nsound.json` (synth, 5 Hz), `/tmp/.ndg_nsound_status` (
 |---|---|---|---|
 | `NSOUND_AUTO` | 0 | toggle | 1 = start at plug (`payload.sh` waits up to 120 s for mediamanager + the sound card) |
 | `NSOUND_PROFILE` | 0 | 8 chips | 0 N 2.0T · 1 V8 · 2 Flat-6 · 3 I5 turbo · 4 V12 · 5 Rotary · 6 V-twin · 7 Electric+ |
-| `NSOUND_VOL` | 50 | −/+ 10-100 | % of the synth's own ceiling (≈ −3 dBFS), *before* the car's volume knob |
+| `NSOUND_VOL` | 50 | −/+ 10-150 | % of the synth's own ceiling, *before* the car's volume knob. 110-150 = boost (see v3.4) |
 | `NSOUND_POPS` | 1 | Off/Mild/Wild | crackle and bangs |
 | `NSOUND_SHIFTS` | 1 | toggle | 0 = one long gear |
 | `NSOUND_PADDLE` | 1 | toggle | 0 = the paddles only change regen |
@@ -148,6 +148,18 @@ tooling/bin/ndg_nsound render demo out.wav 5            # the demo
   i-PEDAL (strong regen = lots of crackle at `Mild`).
 - Optional: show the virtual rpm and gear on the vendor N Mode screens (`HighPerformanceCar` shm bit, n-mode §5a). Display only;
   their engine gauges would still read zero.
+
+## v3.4 (on-car 2026-12-21)
+On-car: punch "completely destroys" Electric+; "100 % is still not loud enough, especially with punch off; 20-40 % more needed".
+- **Electric+ never gets punch.** The high-pass removed its hover hum and root, and the saturator turned the chord pad into
+  intermodulation. `NSOUND_PUNCH` now applies to the engines only.
+- **Volume 110-150 % = boost.** At 100 % the output is already at the digital ceiling (`main_mixer` has no gain stage after us; the
+  demo measures −4 LKFS with punch 2, hotter than any music). It still sounded quiet because the level sat below 400 Hz, where road
+  noise covers it: on the demo 400-1500 Hz was at −15 dB and 1.5-5 kHz at −32 dB. Above 100 % a high shelf (900 Hz, up to +9 dB at
+  150 %) moves level into that range and the engines' saturator drive doubles by 150 %. Host renders, demo, N 2.0T, 150 % against
+  100 %: punch 2 +2.8 dB loudness (K-weighted) with 1.5-5 kHz +9 dB; punch off +4.3 dB. Electric+ has no drive, so its shelf is
+  lower and larger (450 Hz, +12 dB): +1 dB overall, 400-1500 Hz +6 dB, 1.5-5 kHz +10 dB. The peak does not change.
+  Not yet heard on the car.
 
 ## v3 (after the second on-car listen)
 On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+ "a buzz hum", the engine start "feels disconnected",

@@ -17,7 +17,7 @@
  *   ndg_nsound render <trace.tsv|demo> <out.wav> [profile]   offline, same engine (host tests / listening)
  *   ndg_nsound list                        the profile library
  * Inputs (env, for tests): NS_FAST (feed path), NS_STATUS (status JSON path, "-" = none), NS_SETTINGS (settings path).
- * Settings (ndg-settings.conf -> /tmp/.ndg_settings.conf, KEY=digits): NSOUND_PROFILE (0-7), NSOUND_VOL (10-100 %),
+ * Settings (ndg-settings.conf -> /tmp/.ndg_settings.conf, KEY=digits): NSOUND_PROFILE (0-7), NSOUND_VOL (10-150 %; above 100 = boost),
  * NSOUND_POPS (0 off, 1 mild, 2 wild), NSOUND_SHIFTS (1 virtual gearbox, 0 one long gear), NSOUND_PADDLE (1 regen
  * paddles = gear paddles), NSOUND_IDLE_S (engine "auto stop" after N s standing still, 0 = never), NSOUND_MAXKMH
  * (fade out above this speed, 0 = no limit). v3: NSOUND_START (0 instant, 1 quick catch, 2 starter), NSOUND_PRND
@@ -125,7 +125,7 @@ static int geti(const char *buf, const char *key, int dflt){        /* KEY=digit
 static void read_settings(void){
   char b[4096] = ""; FILE *f = fopen(p_set, "r"); if (f){ size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; }
   S.prof = geti(b, "NSOUND_PROFILE", S.prof); if (S.prof < 0 || S.prof >= NPROF) S.prof = 0;
-  S.vol = (int)clampd(geti(b, "NSOUND_VOL", S.vol), 0, 100);
+  S.vol = (int)clampd(geti(b, "NSOUND_VOL", S.vol), 0, 150);
   S.pops = (int)clampd(geti(b, "NSOUND_POPS", S.pops), 0, 3);
   S.shifts = geti(b, "NSOUND_SHIFTS", S.shifts) ? 1 : 0;
   S.paddle = geti(b, "NSOUND_PADDLE", S.paddle) ? 1 : 0;
@@ -202,6 +202,7 @@ static struct {
   double evf, evph[16], evlfo[8]; bq_t ewL, ewR;                    /* v3 Electric+: glide pitch, pad partials, LFOs, warp */
   double lim;                                                       /* v3 output limiter gain */
   bq_t puHL, puHR, puSL, puSR; int pu_set;                          /* v3.3 punch: high-pass + presence shelf (pu_set = level built) */
+  bq_t boL, boR; int bo_set;                                        /* v3.4 boost (volume above 100 %): mid lift (bo_set = volume + voice built) */
   float cr_mn[120], cr_mx[120], cr_tmn[120], cr_tmx[120]; int cr_n, cr_i; /* v3.3 cruise: 0.5 s buckets of speed / throttle min-max */
   double cr_t, cr_bmn, cr_bmx, cr_btmn, cr_btmx, cr_g, cr_since;     /* current bucket, ducking gain (1 = full), steady since (s) */
 } E;
@@ -444,6 +445,11 @@ static void reverb(double *L, double *R){
     out[ch] = o; }
   *L += wet * out[0]; *R += wet * out[1]; }
 
+#define BO_HZ 900.0
+#define BO_DB 9.0
+#define BO_DRIVE 1.0
+#define BO_HZ_SY 450.0
+#define BO_DB_SY 12.0
 /* one stereo sample */
 static void sample(double *oL, double *oR){
   const prof_t *p = E.p; double L = 0, R = 0;
@@ -551,12 +557,27 @@ static void sample(double *oL, double *oR){
      the level (at 100 % RMS -7 dBFS, yet far quieter than music). A high-pass takes out what the speakers cannot play and a
      presence shelf lifts the firing harmonics and the exhaust rasp: much louder at the same peak level. 0 = the old sound. */
   double xL = E.dcL, xR = E.dcR;
-  if (S.punch > 0){
-    if (E.pu_set != S.punch){ static const double HP[5] = { 0, 90, 120, 150, 160 }, DB[5] = { 0, 3, 5, 7, 8 };
-      bq_hp(&E.puHL, HP[S.punch], 0.7); bq_hp(&E.puHR, HP[S.punch], 0.7); bq_hs(&E.puSL, 650, DB[S.punch]); bq_hs(&E.puSR, 650, DB[S.punch]);
-      E.puHL.z1 = E.puHL.z2 = E.puHR.z1 = E.puHR.z2 = E.puSL.z1 = E.puSL.z2 = E.puSR.z1 = E.puSR.z2 = 0; E.pu_set = S.punch; }
+  /* Electric+ never gets punch (on-car 2026-12-21: "completely destroys" it): the high-pass removes its hover hum and root, and
+     the saturator turns a chord pad into intermodulation mush */
+  int pu = p->synth ? 0 : S.punch;
+  if (pu > 0){
+    if (E.pu_set != pu){ static const double HP[5] = { 0, 90, 120, 150, 160 }, DB[5] = { 0, 3, 5, 7, 8 };
+      bq_hp(&E.puHL, HP[pu], 0.7); bq_hp(&E.puHR, HP[pu], 0.7); bq_hs(&E.puSL, 650, DB[pu]); bq_hs(&E.puSR, 650, DB[pu]);
+      E.puHL.z1 = E.puHL.z2 = E.puHR.z1 = E.puHR.z2 = E.puSL.z1 = E.puSL.z2 = E.puSR.z1 = E.puSR.z2 = 0; E.pu_set = pu; }
     xL = bq(&E.puSL, bq(&E.puHL, xL)); xR = bq(&E.puSR, bq(&E.puHR, xR)); }
   else E.pu_set = 0;
+  /* v3.4 boost = volume 110-150 % (on-car 2026-12-21: "100 % is still not loud enough, 20-40 % more needed"). 100 % already
+     sits at the digital ceiling (main_mixer has no gain stage after us), and nearly all of that level is below 400 Hz, where
+     road noise covers it. So above 100 % the level moves to where it is heard: a shelf lifts everything above ~900 Hz by up
+     to BO_DB, and (engines only) the saturator is driven harder. Same peak, with or without punch. */
+  double bo = clampd((S.vol - 100) / 50.0, 0, 1);
+  if (bo > 0){
+    int bk = S.vol + (p->synth ? 1000 : 0);
+    if (E.bo_set != bk){ double hz = p->synth ? BO_HZ_SY : BO_HZ, db = (p->synth ? BO_DB_SY : BO_DB) * bo;   /* Electric+: lower and more, it has no drive */
+      bq_hs(&E.boL, hz, db); bq_hs(&E.boR, hz, db);
+      if (!E.bo_set) E.boL.z1 = E.boL.z2 = E.boR.z1 = E.boR.z2 = 0; E.bo_set = bk; }
+    xL = bq(&E.boL, xL); xR = bq(&E.boR, xR); }
+  else E.bo_set = 0;
   /* NSOUND_HEADROOM (dB, 0-12): the output ceiling below full scale, room for music mixed on top in the media dmix */
   double ce = pow(10, -S.headroom / 20.0);
   /* v3 output: peak limiter (instant attack, 120 ms release) to 0.97, then a soft knee above 0.85 (ceiling ~0.95 = -0.5 dBFS;
@@ -564,11 +585,13 @@ static void sample(double *oL, double *oR){
   double yL = xL * E.master, yR = xR * E.master, pkk = fmax(fabs(yL), fabs(yR));
   if (pkk * E.lim > 0.97 * ce) E.lim = 0.97 * ce / pkk; else E.lim += (1.0 - E.lim) * (1.0 / (0.12 * SR));
   yL *= E.lim; yR *= E.lim;
-  if (S.punch > 0){   /* punch: drive the limited signal into a tanh saturator (denser and louder at the same peak; an engine
-                         takes the added harmonics well). Only from 30 % volume up, rising to full drive at 100 %. */
+  { /* punch: drive the limited signal into a tanh saturator (denser and louder at the same peak; an engine takes the added
+       harmonics well). Only from 30 % volume up, rising to full drive at 100 %; boost drives it further (also with punch off). */
     static const double DR[5] = { 1, 1.8, 2.8, 4.0, 5.5 };
-    double dr = 1 + (DR[S.punch] - 1) * clampd((S.vol - 30) / 70.0, 0, 1), c9 = 0.97 * ce;
-    if (dr > 1.001){ double nrm = c9 / tanh(dr); *oL = nrm * tanh(dr * yL / c9); *oR = nrm * tanh(dr * yR / c9); return; } }
+    double dr = 1 + (DR[pu] - 1) * clampd((S.vol - 30) / 70.0, 0, 1), c9 = 0.97 * ce;
+    if (!p->synth) dr *= 1 + BO_DRIVE * bo;
+    if (dr > 1.001){ double nrm = c9 / tanh(dr); *oL = nrm * tanh(dr * yL / c9); *oR = nrm * tanh(dr * yR / c9);
+      double a = fabs(*oL) > fabs(*oR) ? fabs(*oL) : fabs(*oR); if (a > E.pk) E.pk = a; return; } }
   double kn = 0.85 * ce, kr = 0.13 * ce;
   *oL = fabs(yL) <= kn ? yL : copysign(kn + kr * tanh((fabs(yL) - kn) / kr), yL);
   *oR = fabs(yR) <= kn ? yR : copysign(kn + kr * tanh((fabs(yR) - kn) / kr), yR);
@@ -693,7 +716,7 @@ static void wav_hdr(FILE *o, uint32_t frames){
 static int render(const char *src, const char *dst, int prof){
   FILE *o = fopen(dst, "wb"); if (!o){ perror(dst); return 1; }
   read_settings(); if (prof >= 0) S.prof = prof;
-  if (getenv("NSOUND_POPS")) S.pops = atoi(getenv("NSOUND_POPS")); if (getenv("NSOUND_VOL")) S.vol = atoi(getenv("NSOUND_VOL"));
+  if (getenv("NSOUND_POPS")) S.pops = atoi(getenv("NSOUND_POPS")); if (getenv("NSOUND_VOL")) S.vol = (int)clampd(atoi(getenv("NSOUND_VOL")), 0, 150);
   if (getenv("NSOUND_SHIFTS")) S.shifts = atoi(getenv("NSOUND_SHIFTS")); if (getenv("NSOUND_IDLE_S")) S.idle_s = atoi(getenv("NSOUND_IDLE_S"));
   if (getenv("NSOUND_START")) S.start = atoi(getenv("NSOUND_START")); if (getenv("NSOUND_PRND")) S.prnd = atoi(getenv("NSOUND_PRND"));
   if (getenv("NSOUND_LIFT")) S.lift = atoi(getenv("NSOUND_LIFT")); if (getenv("NSOUND_REVERB")) S.reverb = atoi(getenv("NSOUND_REVERB"));
