@@ -110,6 +110,23 @@ static const appfw_t APPFW[] = {
       0x7C2B0, 0x7C3FD, 0x1AC8C0,
       "41 3a 9e 30 0f 00 00 75 11 49 8b 7e 70 80 fb 01 19 f6 83 c6 02 e8 49 af f9 ff be 20 00 00 00 41 88 9e 30 0f 00 00",
       0x432958 },
+    /* 260820 (S5W_L). The same binaries ship across the family: Inster (AX_E), Ioniq 5 (NE), Sportage (QLe) and
+       Kona (OS_E) all carry a byte-identical AppProjection on this build, so this one entry serves every S5W_L
+       260820 car (issue #16). h7io reported a car-validated wireless-AA session on a Sportage MY21 (2026-12-20);
+       every landmark below was then read from that firmware's own AppProjection (sha256 282841b2..) and checked.
+       Shifts vs 260128: data +0x1000, .text +0x2B0 (onStart +0x290), .rodata strings +0x340 (onStart string +0x400).
+       Call rel32s re-read per build: notice call identical; route-body e8 10 12 fa ff; route-proj e8 d6 11 fa ff;
+       focus-body e8 79 a6 f9 ff. */
+    { "260820", 0x14BC50, 0x1C3380, 0x433AD8, 0x29CB80,
+      0x437A08, 0xA2D25,
+      0x7DB80, 0x7DBB0, 0x7DBC0, 0x1AD0C8,
+      "e8 4b 30 fe ff 41 89 c4", "41 83 fc ?? 0f 85 f6 fe ff ff 83 bb 6c 0f 00 00 0a",
+      0x76040, 0x76138, 0x76180, 0x1B07C0,
+      "48 8b 7b 70 48 85 ff 74 16 83 fd 6f 74 3a be 01 00 00 00 e8 10 12 fa ff c6 83 30 0f 00 00 00",
+      "be 02 00 00 00 e8 d6 11 fa ff eb cb",
+      0x7CB80, 0x7CCCD, 0x1AFAC0,
+      "41 3a 9e 30 0f 00 00 75 11 49 8b 7e 70 80 fb 01 19 f6 83 c6 02 e8 79 a6 f9 ff be 20 00 00 00 41 88 9e 30 0f 00 00",
+      0x436958 },
 };
 #define NAPPFW ((int)(sizeof APPFW / sizeof APPFW[0]))
 /* Generic mode (an AppProjection no entry matches): the wireless start needs only the CAAPCtrl vtable (derived from its

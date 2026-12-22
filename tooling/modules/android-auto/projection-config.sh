@@ -39,4 +39,4 @@ case "$PROJ_NAME" in *[!A-Za-z0-9._\ -]*|'') PROJ_NAME=;; esac
 PROJ_NAME=$(printf '%s' "$PROJ_NAME" | cut -c1-32)
 # Validated vbtd-51 fingerprints (comma list, same set as wireless.sh EXP_VBT): 260128, 260319.
 # The shared bridge and the CarPlay worker both accept any of these and refuse anything else.
-PROJ_VBT_HASHES=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387
+PROJ_VBT_HASHES=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387,36276845dce4d3ff0e7236d30b6e011762f57a3333e22708b37ada248b630b16

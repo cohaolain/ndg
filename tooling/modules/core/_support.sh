@@ -42,6 +42,7 @@ HOOKMODS=" ev-model aa-cluster-tbt android-auto carplay screen "
 case "$FW" in
   *260128) FWOK=1; FWT=ok;  FWN="the build NDG is developed and tested on";;
   *260319) FWOK=2; FWT=exp; FWN="same hook landmarks as 260128 (checked by disassembly and in the VM); not tried on a car yet";;
+  *260820) FWOK=2; FWT=try; FWN="community-tested S5W_L build (Inster, Ioniq 5, Sportage and Kona share one image): a contributor car-validated wireless Android Auto on it; EV model and cluster landmarks are byte-for-byte those of the validated builds";;
   *240710) FWOK=2; FWT=try; FWN="community-tested: EV model and cluster turn-by-turn hooks validated; the Android Auto helper refuses on this build (notice skip, auto-open, wireless Android Auto)";;
   '')      FWOK=-1; FWT=try; FWN="head-unit software version not read";;
   *)       FWOK=0; FWT=no;  FWN="not a validated build: the in-process patches switch themselves off";;
