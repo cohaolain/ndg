@@ -14,6 +14,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **E-GMP preconditioning** (Maps and the manual button) now only needs "Untested features"; it heated an EV6's battery
   (**ultragain**)
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
+- **New firmware supported — the Hyundai Inster, and the 260820 build the Ioniq 5, Sportage and Kona share:** wireless
+  Android Auto, the EV energy model and cluster turn-by-turn now recognise this `S5W_L` build (**h7io** confirmed wireless
+  AA on a Sportage). Reported working on cars, not yet tested on ours.
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
@@ -78,6 +81,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   heavy I/O wait) a HOT line naming every blocked task and what it waits on. Read-only, kept in RAM and appended to the
   stick every 30 s. Added after a drive where N Sound fell 70 s behind and the hub scrolled slowly while the CAN
   logs paused for minutes, with nothing to show which process or write was responsible.
+- **`S5W_L` firmware 260820 — one image across the Hyundai Inster, Ioniq 5, Kia Sportage and Kona (community-reported,
+  not yet on our car):** added to the validated-build allowlists for wireless Android Auto, the EV energy model and
+  cluster turn-by-turn, in the "try" firmware tier like 240710 (recognised, but refuses on any byte mismatch). The four
+  cars ship the same image; in `libreceiver-lib` every ev-model and cluster landmark is byte-for-byte the already-validated
+  builds, so the shims pin them exactly as before, and the AppProjection wireless-start landmarks were confirmed against the
+  firmware's own binaries (the Sportage offsets and report are **h7io**'s, #13; the Inster is #16).
 
 #### Changed
 
@@ -85,6 +94,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   unless `COUNTRY=<two letters>` is set in `ndg-projection.conf` on the stick; the Android Auto README says how to set it,
   read it back and undo it, and a host test covers the setting. On an Australian IONIQ 5 wireless Android Auto stopped
   reconnecting after switching from `PT` to `AU` (one eight-minute trial; whether that holds elsewhere is open).
+- **Wireless Android Auto Bluetooth bridge resolves vbtd-51 by symbol:** vbtd-51's code addresses differ between
+  firmware builds (unlike `libreceiver-lib`, which is byte-identical), so the bridge now finds each landmark from
+  vbtd-51's own exported symbols and byte-checks the receiver handler before hooking, instead of one build's fixed
+  addresses. One build serves 260128 / 260319 / 260820; an unknown or changed vbtd-51 is still refused.
 - **usb2root: the NDG tile appears without a manual restart** (**thewillwilson**, PR #10; Ioniq 5 / 6, EV6): if Settings
   was opened before NDG started, the launcher reloads the home screen once per boot, only while parked. ERIS is the
   preferred launcher for these cars and needs no reload.
