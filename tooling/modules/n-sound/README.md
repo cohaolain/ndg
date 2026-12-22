@@ -116,7 +116,7 @@ Status files: `/tmp/.ndg_nsound.json` (synth, 5 Hz), `/tmp/.ndg_nsound_status` (
 |---|---|---|---|
 | `NSOUND_AUTO` | 0 | toggle | 1 = start at plug (`payload.sh` waits up to 120 s for mediamanager + the sound card) |
 | `NSOUND_PROFILE` | 0 | 8 chips | 0 N 2.0T · 1 V8 · 2 Flat-6 · 3 I5 turbo · 4 V12 · 5 Rotary · 6 V-twin · 7 Electric+ |
-| `NSOUND_VOL` | 50 | −/+ 10-150 | % of the synth's own ceiling, *before* the car's volume knob. 110-150 = boost (see v3.4) |
+| `NSOUND_VOL` | 50 | −/+ 10-100 | *before* the car's volume knob. Stretched above 50 %: 75 = the old 100 (see v3.4) |
 | `NSOUND_POPS` | 1 | Off/Mild/Wild | crackle and bangs |
 | `NSOUND_SHIFTS` | 1 | toggle | 0 = one long gear |
 | `NSOUND_PADDLE` | 1 | toggle | 0 = the paddles only change regen |
@@ -153,13 +153,18 @@ tooling/bin/ndg_nsound render demo out.wav 5            # the demo
 On-car: punch "completely destroys" Electric+; "100 % is still not loud enough, especially with punch off; 20-40 % more needed".
 - **Electric+ never gets punch.** The high-pass removed its hover hum and root, and the saturator turned the chord pad into
   intermodulation. `NSOUND_PUNCH` now applies to the engines only.
-- **Volume 110-150 % = boost.** At 100 % the output is already at the digital ceiling (`main_mixer` has no gain stage after us; the
-  demo measures −4 LKFS with punch 2, hotter than any music). It still sounded quiet because the level sat below 400 Hz, where road
-  noise covers it: on the demo 400-1500 Hz was at −15 dB and 1.5-5 kHz at −32 dB. Above 100 % a high shelf (900 Hz, up to +9 dB at
-  150 %) moves level into that range and the engines' saturator drive doubles by 150 %. Host renders, demo, N 2.0T, 150 % against
-  100 %: punch 2 +2.8 dB loudness (K-weighted) with 1.5-5 kHz +9 dB; punch off +4.3 dB. Electric+ has no drive, so its shelf is
-  lower and larger (450 Hz, +12 dB): +1 dB overall, 400-1500 Hz +6 dB, 1.5-5 kHz +10 dB. The peak does not change.
-  Not yet heard on the car.
+- **More from the same ceiling; the volume range stays 10-100 %.** At 100 % the output was already at the digital ceiling
+  (`main_mixer` has no gain stage after us; the demo measured −4 LKFS with punch 2, hotter than any music). It still sounded
+  quiet because that ceiling was spent on what is not heard in the car. Two changes:
+  - a high-pass at 50 Hz is always on, in front of the limiter. On its own this frees no measurable loudness: below 80 Hz was
+    only about a quarter of the level, and a cut at 80 Hz took 3 dB off the idle for no gain at the top. Most of the level sits
+    at 80-400 Hz, audible in a quiet car, covered by road noise.
+  - the volume scale is stretched above 50 %: 50 = as before, 75 = the old 100, and from 75 to 100 the lows below 900 Hz are
+    trimmed by up to 9 dB against everything above (the limiter gives that level to the mids) while the engines' saturator
+    drive doubles. Electric+ has no saturator: 450 Hz, up to 12 dB.
+  Host renders, demo, N 2.0T, the new 100 % against the old 100 %: punch 2 +2.7 dB loudness (K-weighted), 400-1500 Hz +3 dB,
+  1.5-5 kHz +9 dB; punch off +4.6 dB. Electric+ +1.2 dB overall, 400-1500 Hz +6 dB, 1.5-5 kHz +11 dB. Same peak.
+  (A first version offered this as 110-150 %; the owner preferred 100 % to simply be the loudest.) Not yet heard on the car.
 
 ## v3 (after the second on-car listen)
 On-car: "100 % isn't nearly enough", "crackle doesn't seem to happen", Electric+ "a buzz hum", the engine start "feels disconnected",

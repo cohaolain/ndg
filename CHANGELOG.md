@@ -81,10 +81,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Changed
 
-- **N Sound volume goes to 150 %.** 100 % was already the loudest the output can go, yet it sounded quiet in the car: nearly
-  all of its level sat below 400 Hz, where road noise covers it. 110-150 % moves level up into the mid range (a shelf above
-  900 Hz, up to +9 dB) and drives the engines harder into the saturator. On the demo, 150 % against 100 %: about +3 dB loudness
-  with punch Medium, +4 dB with punch off, at the same peak. Brighter and rougher. Not yet heard on the car.
+- **N Sound is louder at the top of its volume range.** 100 % was already the loudest the output can go, yet it sounded quiet
+  in the car: the level sat in lows that road noise covers. Sub-bass under 50 Hz, which no car speaker plays, is now always
+  removed, and above 75 % the lows are trimmed so the level goes to the range that is heard; the engines are also driven
+  harder. 75 % is the old 100 %. On the demo the new 100 % is about +3 dB louder with punch Medium and +4.5 dB with punch
+  off, at the same peak. Brighter and rougher. Not yet heard on the car.
 - **N Sound: Electric+ always plays without punch.** Punch removed its low hum and turned the chord pad harsh.
 - **Cluster turn-by-turn: "continue onto <road>" steps show the straight-on arrow**, as Maps draws them. They showed "route
   active, no turn" (670 m of it on one drive, with Maps showing the arrow and lanes).

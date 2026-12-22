@@ -167,18 +167,18 @@ Item {
                     MouseArea { anchors.fill: parent; onClicked: pg.pick("NSOUND_PROFILE", index) } } } }
     }
     NdgCard {
-        x: 0; y: 156 + 12 + 174 + 12; width: pg.rw; height: 226; title: "Sound"; note: "above 100 % = boost; the car's volume knob scales it too"
-        help: "Volume scales the engine (50 % is half of 100 %). 100 % is the loudest clean level: a limiter keeps the peaks just under full scale. 110-150 % is a boost: the output cannot go higher, so the sound gets brighter (more of it in the range you hear over road noise) and the engines are driven harder into the saturator. Louder, with a rougher edge. The car's own volume knob still applies on top. Crackle: the pops and bangs on lift-off, on the overrun and on downshifts (off by default). Crackle volume is the bangs' own level (10-100 %, 40 % default), set separately from the engine; the engine volume still scales both. Flywheel = how quickly the revs rise and fall when you rev it standing still (Light snaps back, Heavy lingers). Reverb = a little room sound around the engine (Cabin is subtle; the car adds its own). Switching off (auto stop / Stop) winds the engine down over about a second. Gearbox off = one long gear (rpm just follows speed). Paddles off = the regen paddles only change regen, as normal."
+        x: 0; y: 156 + 12 + 174 + 12; width: pg.rw; height: 226; title: "Sound"; note: "75 % = the old 100 %; the car's volume knob scales it too"
+        help: "Volume scales the engine. 75 % is what 100 % used to be. Above that the output is at its ceiling (a limiter keeps the peaks just under full scale), so it gets louder another way: the deep lows that road noise covers are trimmed, their level goes to the range you do hear, and the engines are driven harder into the saturator. 100 % is brighter, with a rougher edge. Sub-bass that no car speaker plays is always removed. The car's own volume knob still applies on top. Crackle: the pops and bangs on lift-off, on the overrun and on downshifts (off by default). Crackle volume is the bangs' own level (10-100 %, 40 % default), set separately from the engine; the engine volume still scales both. Flywheel = how quickly the revs rise and fall when you rev it standing still (Light snaps back, Heavy lingers). Reverb = a little room sound around the engine (Cabin is subtle; the car adds its own). Switching off (auto stop / Stop) winds the engine down over about a second. Gearbox off = one long gear (rpm just follows speed). Paddles off = the regen paddles only change regen, as normal."
         // volume
         Text { x: 0; y: 6; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Volume" }
         Row { x: 120; y: 0; spacing: 8
             Rectangle { width: 52; height: 40; radius: 10; color: vdMa.pressed ? "#3A3D44" : "#2B2D33"; opacity: pg.vol > 10 ? 1 : 0.35
                 Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 28; text: "−" }
                 MouseArea { id: vdMa; anchors.fill: parent; onClicked: { var v = Math.round(pg.vol / 10) * 10 - 10; if (v >= 10) pg.pick("NSOUND_VOL", v) } } }
-            Text { width: 74; height: 40; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: pg.vol > 100 ? "#FFB300" : "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 24; text: pg.vol + " %" }
-            Rectangle { width: 52; height: 40; radius: 10; color: vuMa.pressed ? "#3A3D44" : "#2B2D33"; opacity: pg.vol < 150 ? 1 : 0.35
+            Text { width: 74; height: 40; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 24; text: pg.vol + " %" }
+            Rectangle { width: 52; height: 40; radius: 10; color: vuMa.pressed ? "#3A3D44" : "#2B2D33"; opacity: pg.vol < 100 ? 1 : 0.35
                 Text { anchors.centerIn: parent; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 28; text: "+" }
-                MouseArea { id: vuMa; anchors.fill: parent; onClicked: { var v = Math.round(pg.vol / 10) * 10 + 10; if (v <= 150) pg.pick("NSOUND_VOL", v) } } } }
+                MouseArea { id: vuMa; anchors.fill: parent; onClicked: { var v = Math.round(pg.vol / 10) * 10 + 10; if (v <= 100) pg.pick("NSOUND_VOL", v) } } } }
         // crackle
         Text { x: (pg.rw - 36) / 2; y: 6; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 20; text: "Crackle" }
         Row { x: (pg.rw - 36) / 2 + 96; y: 0; spacing: 8
