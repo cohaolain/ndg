@@ -21,8 +21,6 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   SINON's sister project — just unzip onto the stick, same as SINON
 - **Smoother wireless projection:** 80 MHz hotspot, video-tuned connection, one app restart for CarPlay + AA
   add-ons; CarPlay long-drive crash fixed (from **LocalPaperAI**'s addioCable)
-- **CarPlay phone switcher** and **cluster distances in miles** on E-GMP (**thewillwilson**): both untested, and off
-  unless you switch them on
 
 ### Details
 
