@@ -91,14 +91,14 @@ inject(){   # $1 = pid
 if loaded "$P"; then
   sec "S2 already loaded in AppNavi pid $P -> re-arm"
   fifo_send arm || { mark "STOP: loaded but $FIFO missing"; finish 5; }
-  wait_log "already|ARMED:|arm: REFUSED" 5
+  wait_log "already|ARMED:|ARMED \(generic\):|arm: REFUSED" 5
 else
   sec "S2 stage + inject navi_mute.so into AppNavi (no restart)"
   inject "$P"; rc=$?; [ $rc = 0 ] || { grab; finish $rc; }
-  wait_log "ARMED:|NOT validated|arm: REFUSED|arm: FAILED" 6
+  wait_log "ARMED:|ARMED \(generic\):|NOT validated|arm: REFUSED|arm: FAILED" 6
 fi
 NEW=$(tail -n +$((S0+1)) "$SLOG" 2>/dev/null); echo "$NEW" >>"$L"
-if echo "$NEW" | grep -q "ARMED:\|already"; then mark "ARMED in AppNavi pid $P (muting only while nav-follow guides)"
+if echo "$NEW" | grep -q "ARMED:\|ARMED (generic):\|already"; then mark "ARMED in AppNavi pid $P (muting only while nav-follow guides)"
 elif [ -z "$NEW" ]; then mark "WARN: the shim wrote nothing to $SLOG (SMACK? see /run/ndg_navimute/navi_mute.log)"; tail -20 /run/ndg_navimute/navi_mute.log >>"$L" 2>/dev/null
 else mark "STOP: loaded but NOT armed (landmark validation refused - nothing hooked; other firmware?)"; grab; finish 6; fi
 grab
