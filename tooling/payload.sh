@@ -305,7 +305,7 @@ if [ "$SUBRUN" != 1 ] && { [ "$(setv AA_WIRELESS_AUTO)" = 1 ] || [ "$(setv CP_WI
       _pf="$HERE/.ndg_aa_psk"; _psk=$(tr -cd 'A-Za-z0-9' 2>/dev/null < "$_pf" | head -c 32)
       if [ ${#_psk} -lt 12 ]; then _psk=$(tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 16); [ ${#_psk} -ge 12 ] && printf '%s\n' "$_psk" >"$_pf"; fi
       if [ ${#_psk} -ge 12 ] && [ "$(setv AA_WIRELESS_AUTO)" = 1 ]; then
-        ( PJ_PSK="$_psk" PJ_WAIT=86400 AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
+        ( PJ_PSK="$_psk" PJ_WAIT="${PJ_WAIT:-0}" AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
         AAEARLY=1; echo "AA_WIRELESS_AUTO=1: early wireless receiver startup launched" >>"$L"; stamp "wireless AA launched early (background)"
       elif [ ${#_psk} -lt 12 ]; then echo "wireless projection auto-start ignored: could not create the per-stick hotspot key" >>"$L"; fi
       ;;
@@ -504,7 +504,7 @@ if [ "$AAEARLY" = 1 ]; then
   _aast=$(sed 's/^[^ ]* //' /tmp/.ndg_aa_status 2>/dev/null | head -n 1)
   if ! ( . "$CODE/modules/android-auto/_aa_state.sh"; aa_owner_pid >/dev/null ); then
     case "$_aast" in STOP:*)   # only a start that reported its stop; "no status yet" may still be starting (never race it)
-      ( AA_IF_RUNNING=keep PJ_PSK="$_psk" PJ_WAIT=86400 AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
+      ( AA_IF_RUNNING=keep PJ_PSK="$_psk" PJ_WAIT="${PJ_WAIT:-0}" AA_WAIT_APP=180 sh "$CODE/modules/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
       echo "AA_WIRELESS_AUTO=1: the early start is gone ($_aast) - starting it again here" >>"$L";; esac
   fi
 else

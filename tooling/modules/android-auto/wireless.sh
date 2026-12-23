@@ -11,13 +11,13 @@
 #      S6 native 'start' (WifiInfo = our AP: ip 10.10.0.1:5288, SSID/PSK/BSSID)   S7 inject+arm the vbtd SPP bridge
 #      S8 vendor ListenSPP(AA UUID)   S9 wait for: SPP_CONNECTED -> RX/TX first bytes -> TCP_LISTENING ->
 #      PHONE_TCP_CONNECTED -> NATIVE_CONNECTED_DEVICE=1 ; then HOLD the session in the background
-#      (PJ_HOLD s, default 3600) so the menu is free; unplug = teardown.
+#      (PJ_HOLD s, default 86400) so the menu is free; unplug = teardown.
 # NDG_AA_MODE=wired: S0-S3 only = the helper in AppProjection for the USB cable: AA size (DPI),
 #      first-use notice skip, auto-open, navigation priority (AA_NAV_FOCUS). No hotspot, no vbtd, no Bluetooth bridge, no vbtd-51 fingerprint (head units without
 #      Wi-Fi run vbtd-63). Used at plug / after a settings change when wireless AA is off or the unit has no Wi-Fi chip.
 #   NDG_REVERT=1 : teardown everything we started + restart AppProjection (unmaps the helper). The vbtd bridge stays
 #                  mapped but DISARMED (vendor handler pointer restored) - vbtd is never restarted by us.
-# Options: PJ_SSID PJ_PSK PJ_CH(149) PJ_WAIT(180) PJ_HOLD(3600) PJ_PHONE(bdaddr pin, optional) AA_VER16=1 AA_FORCE=1
+# Options: PJ_SSID PJ_PSK PJ_CH(149) PJ_WAIT(0 = until phone/STOP) PJ_HOLD(86400) PJ_PHONE(bdaddr pin, optional) AA_VER16=1 AA_FORCE=1
 # AA first-use notice / auto-open (late, the maintainer): LOGGING always; the two workarounds are OFF by default,
 #   separately toggleable, "TBD whether needed":
 #   AA_NOTICE_SKIP=1  RAM-only 1-byte patch: a stored "1" no longer requests the first-use notice (stored value untouched)
@@ -86,7 +86,8 @@ D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.lo
 [ -n "$PJ_PSK" ] || PJ_PSK=$(tr -cd 'A-Za-z0-9' 2>/dev/null <"$USB_ROOT/.ndg_aa_psk" | head -c 32); [ ${#PJ_PSK} -ge 12 ] || PJ_PSK=""
 PJ_SSID="${PJ_SSID:-$PROJ_SSID}"; [ -n "$PJ_PSK" ] || PJ_PSK=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16)   # random fallback: the phone gets the key over BT (WifiInfo) each connection; payload.sh exports a per-stick one
 [ ${#PJ_PSK} -ge 8 ] || PJ_PSK="ndg$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-' | head -c 13)"; CH="${PJ_CH:-$PROJ_CH}"; FREQ=$((5000 + CH * 5))
-PJ_WAIT="${PJ_WAIT:-300}"; PJ_HOLD="${PJ_HOLD:-86400}"; # : hold = until unplug / STOP (was 1 h, cut long drives)
+PJ_WAIT="${PJ_WAIT:-0}"; PJ_HOLD="${PJ_HOLD:-86400}"; # : 0 = wait until phone/STOP; hold = until unplug / STOP
+case "$PJ_WAIT" in ''|*[!0-9]*) PJ_WAIT=0;; esac
 IP=10.10.0.1; W0=wlan0
 # ONE instance (on-car: a tapped 77 + the auto-start 77 ran together; the 2nd one rebuilt the hotspot and
 # re-armed the bridge under the live session -> AA dropped after ~1 min). Revert mode is never blocked.
@@ -522,9 +523,15 @@ done
 rm -f "$_lr"
 [ "$_listen" = 1 ] && mark "S8 ListenSPP accepted after ${_li} retries" || mark "S8 ListenSPP failed after ${_li} retries (see D-Bus replies)"
 
-sec "S9 waiting up to ${PJ_WAIT}s for the phone"
-i=0; got=""; SNAP=$D/.s9snap.$$
-while [ $i -lt "$PJ_WAIT" ]; do
+if [ "$PJ_WAIT" -eq 0 ]; then
+  sec "S9 waiting indefinitely for the phone (Stop exits)"
+else
+  sec "S9 waiting up to ${PJ_WAIT}s for the phone"
+fi
+i=0; loop=0; idle_step=1; got=""; stop_reason=""; SNAP=$D/.s9snap.$$
+while :; do
+  [ "$PJ_WAIT" -eq 0 ] || [ "$i" -lt "$PJ_WAIT" ] || break
+  [ -f "$STOPF" ] && { stop_reason=stop; mark "STOP requested (81)"; break; }
   newlines > "$SNAP"
   # b markers: WifiStartRequest/WifiInfoResponse/WifiStartResponse (full WPP frame log in native.log),
   # HOLDING = phone closed BT and the session is kept up for it, AP-STA-CONNECTED / "sending ACK" = it joined our AP
@@ -537,12 +544,13 @@ while [ $i -lt "$PJ_WAIT" ]; do
   done
   case "$got" in *"[CP_SPP]"*) ;; *) grep -q "SPP_CONNECTED: CarPlay" "$SNAP" 2>/dev/null && { got="$got[CP_SPP]"; mark "S9 an iPhone opened CarPlay iAP2 on the shared bridge (CarPlay's link, not ours)  (+${i}s)"; };; esac
   case "$got" in *PHONE_TCP_CONNECTED*) break;; esac
-  [ -f "$STOPF" ] && { mark "STOP requested (81)"; break; }
   [ "$FAST" = 1 ] && { helper_check S9; spp_keepalive; }
-  # every 6 s: home client stopped again, our IP back, a dead udhcpd restarted (Oldcustard 0540683)
-  [ $((i % 6)) -eq 5 ] && sh "$NDG_MODS/android-auto/projection-ap.sh" guard 2>&1 | grep -v "^guard: no shared AP" >>"$L"
-  [ $((i % 30)) -eq 29 ] && { ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"; }   # a car switched off keeps them
-  sleep 1; i=$((i+1))
+  # Every 6 loops: home client stopped again, our IP back, a dead udhcpd restarted (Oldcustard 0540683).
+  # Iteration counts keep this cadence bounded after an indefinite wait switches to five-second sleeps.
+  [ $((loop % 6)) -eq 5 ] && sh "$NDG_MODS/android-auto/projection-ap.sh" guard 2>&1 | grep -v "^guard: no shared AP" >>"$L"
+  [ $((loop % 30)) -eq 29 ] && { ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"; }   # a car switched off keeps them
+  sleep "$idle_step"; i=$((i+idle_step)); loop=$((loop+1))
+  [ "$PJ_WAIT" -eq 0 ] && [ "$i" -ge 60 ] && idle_step=5
 done
 rm -f "$SNAP"
 echo "-- AP stations --" >>"$L"; T 4 iw dev "$W0" station dump 2>/dev/null | grep -iE '^Station|signal:' | ndg_scrub >>"$L"
@@ -576,6 +584,11 @@ case "$got" in
     # process to take over owners/aa so a concurrent CarPlay acquire/release never GCs the AA reference
     _ob=0; while [ "$_ob" -lt 20 ]; do _op=$(cat /run/ndg_projection_ap/owners/aa 2>/dev/null); [ -n "$_op" ] && [ -d "/proc/$_op" ] && [ "$_op" != "$$" ] && break; sleep 0.1; _ob=$((_ob+1)); done
     finish 0;;
-  *) mark "VERDICT: not connected within ${PJ_WAIT}s - reached: ${got:-nothing} (next missing marker = stop point)"
+  *)
+     if [ "$stop_reason" = stop ]; then
+       mark "VERDICT: stopped while waiting for the phone - reached: ${got:-nothing}"
+       teardown "stopped before phone"; mark "session ended"; finish 0
+     fi
+     mark "VERDICT: not connected within ${PJ_WAIT}s - reached: ${got:-nothing} (next missing marker = stop point)"
      teardown "no phone"; finish 1;;
 esac

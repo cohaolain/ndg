@@ -7,6 +7,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 ## Unreleased (since v2026.12.18)
 
+- Android Auto: S9 now waits indefinitely for the phone by default and wakes to Stop/WiFi teardown; after one minute
+  idle polling backs off to five seconds. Auto-start, re-arm, and Wi-Fi switch launches use the same default while
+  retaining an explicit finite `PJ_WAIT` override.
+
 ## v2026.12.18 (18 December 2026)
 
 ### Highlights
