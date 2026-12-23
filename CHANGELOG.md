@@ -144,6 +144,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   mode instead derives what it needs from the app's own C++ type information at run time, for firmware it has never seen.
   This switch makes it take the generic path on a recognised build too, to prove that path on a known car (wireless start
   only; `native.log` shows "GENERIC mode"). Off by default.
+- **Developer: a firmware-agnostic path for navigation mute** (`NAVI_MUTE_GENERIC=1`, untested, needs `TRY_UNTESTED=1`).
+  navi_mute normally finds the car's navigation D-Bus call through a per-firmware address table (one entry per build).
+  The new A/B path instead finds the Qt D-Bus `call` GOT slot from its resolved address and hooks it, then drops frames
+  purely by method name + CAN ID + the "phone is guiding" gate — no call sites, PLT, offsets or build-id — so it works on
+  an AppNavi build that has no table entry. The pinned table stays the default and the fallback. `navi_mute.log` shows
+  "GENERIC". Off by default.
 - **usb2root: the NDG tile appears without a manual restart** (**thewillwilson**, PR #10; Ioniq 5 / 6, EV6): if Settings
   was opened before NDG started, the launcher reloads the home screen once per boot, only while parked. ERIS is the
   preferred launcher for these cars and needs no reload.

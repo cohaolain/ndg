@@ -143,6 +143,18 @@ typedef void *(*callp_t)(void *ret, void *self, const void *m, const void *a1, c
 typedef void (*ctor_t)(void *msg);
 static uintptr_t A; static int g_valid; static volatile int g_armed;
 static call_t o_call; static callp_t o_callp; static ctor_t p_msg_ctor; static uintptr_t g_real_call;
+/* A/B GENERIC mode (NAVI_MUTE_GENERIC=1, needs TRY_UNTESTED=1): no per-build table. The GOT slot(s) holding
+   QDBusAbstractInterface::call are found from their resolved address, hooked, and the hook filters purely by
+   method name + CAN ID + the showing gate (offset-, call-site- and build-id-free). The pinned table stays the
+   default and the fallback. */
+static int g_generic;
+#define NG 2
+static struct { uintptr_t slot, real, hook; int plain, on; } G[NG]; static int g_ngen;
+static int generic_mode(void){
+  const char *e=getenv("NAVI_MUTE_GENERIC"); if (e) return e[0]=='1';
+  int gen=0, unt=0; FILE *f=fopen("/tmp/.ndg_settings.conf","r"); char ln[128];
+  if (f){ while (fgets(ln,sizeof ln,f)){ if (!strncmp(ln,"NAVI_MUTE_GENERIC=1",19)) gen=1; if (!strncmp(ln,"TRY_UNTESTED=1",14)) unt=1; } fclose(f); }
+  return gen && unt; }
 static const char *P_FLAG = "/tmp/.ndg_navi_mute";
 static long g_arm_wall;                            /* flag mtimes before this never count */
 static volatile int g_mute; static volatile long g_chk;
@@ -235,7 +247,44 @@ static int base_cb(struct dl_phdr_info *i, size_t s, void *d){
 static int rel_target(uintptr_t at, unsigned char op0, int oplen, uintptr_t *t){
   const unsigned char *c=(const unsigned char*)at; if (c[0]!=op0) return 0;
   int32_t d; memcpy(&d,c+oplen,4); *t=at+(uintptr_t)(oplen+4)+(uintptr_t)(intptr_t)d; return 1; }
+/* GENERIC: find the one GOT slot holding `real` by scanning the program's non-exec (data/RELRO) segments for
+   that exact pointer. Eager binding / RELRO is assumed - the pinned path assumes the same (it checks the slot
+   already holds ::call). Exactly one match = OK; none = not imported / lazy; more than one = ambiguous, refuse. */
+static int find_got_slot(uintptr_t real, uintptr_t *out){
+  int found=0; uintptr_t hit=0;
+  for (int k=0;k<g_nseg;k++){ if (g_seg[k].x) continue;
+    for (unsigned long o=(g_seg[k].lo+7UL)&~7UL; o+8<=g_seg[k].hi; o+=8){
+      uintptr_t v=*(uintptr_t*)(g_base+o);
+      if (v==real){ if (found) return -2; found=1; hit=g_base+o; } } }
+  if (!found) return -1; *out=hit; return 0; }
+/* GENERIC validation: no table. Resolve QDBusAbstractInterface::call (both overloads), find each one's GOT slot,
+   hook whichever exist. The hook filters by method name + CAN ID + the showing gate, so only CNaviCanComm's CAN
+   sends are ever dropped, whatever the build. Offset-, call-site- and build-id-free. */
+static int validate_generic(void){
+  char exe[256]=""; ssize_t rn=readlink("/proc/self/exe",exe,sizeof exe-1); if (rn>0) exe[rn]=0;
+  const char *bn=strrchr(exe,'/'); bn=bn?bn+1:exe;
+  if (strcmp(bn,"AppNavi")){ lg("GENERIC: this process is %s, not AppNavi",exe); return -1; }
+  A=0; F=NULL; dl_iterate_phdr(base_cb,NULL); A=g_base; F=NULL;   /* generic ignores any table match */
+  if (!A || !g_nseg){ lg("GENERIC: no main-program base/segments"); return -1; }
+  void *q=dlopen("libQt5DBus.so.5",RTLD_LAZY|RTLD_NOLOAD);
+  if (!q){ lg("GENERIC: libQt5DBus not mapped"); return -3; }
+  p_msg_ctor=(ctor_t)dlsym(q,S_MSGCTOR);
+  uintptr_t rc=(uintptr_t)dlsym(q,S_CALL), rp=(uintptr_t)dlsym(q,S_CALLP);
+  if (!p_msg_ctor || (!rc && !rp)){ lg("GENERIC: Qt5DBus symbols missing (ctor=%p CallMode=%#lx plain=%#lx)",(void*)p_msg_ctor,(unsigned long)rc,(unsigned long)rp); return -3; }
+  g_ngen=0;
+  struct { uintptr_t real; int plain; uintptr_t hook; } cand[2] = { {rc,0,(uintptr_t)hk_call}, {rp,1,(uintptr_t)hk_callp} };
+  for (int i=0;i<2;i++){ if (!cand[i].real) continue; uintptr_t slot=0; int r=find_got_slot(cand[i].real,&slot);
+    const char *nm=cand[i].plain?"plain":"CallMode";
+    if (r==-2){ lg("GENERIC: %s overload maps to more than one GOT slot - refusing it",nm); continue; }
+    if (r){ lg("GENERIC: %s overload %#lx has no bound GOT slot (not called by AppNavi, or lazy) - skipped",nm,(unsigned long)cand[i].real); continue; }
+    G[g_ngen].slot=slot; G[g_ngen].real=cand[i].real; G[g_ngen].hook=cand[i].hook; G[g_ngen].plain=cand[i].plain; G[g_ngen].on=0;
+    lg("GENERIC: %s overload %#lx -> GOT slot %#lx",nm,(unsigned long)cand[i].real,(unsigned long)slot); g_ngen++; }
+  if (!g_ngen){ lg("GENERIC: no GOT slot for QDBusAbstractInterface::call found - nothing to hook (is AppNavi eagerly bound / RELRO?)"); return -3; }
+  o_call=(call_t)rc; o_callp=(callp_t)rp; g_generic=1;
+  lg("GENERIC landmarks VALIDATED: AppNavi base=%#lx, %d call-overload GOT slot(s); method-name + CAN-ID filter, no per-build offsets",(unsigned long)A,g_ngen);
+  return 0; }
 static int validate(void){
+  if (generic_mode()) return validate_generic();
   char exe[256]=""; ssize_t n=readlink("/proc/self/exe",exe,sizeof exe-1); if (n>0) exe[n]=0;
   const char *b=strrchr(exe,'/'); b=b?b+1:exe;
   if (strcmp(b,"AppNavi")){ lg("LANDMARK FAIL: this process is %s, not AppNavi",exe); return -1; }
@@ -294,6 +343,18 @@ static int write_slot(uintptr_t slot, uintptr_t val){
 static int arm(void){
   if (!g_valid){ lg("arm: REFUSED (landmarks not validated)"); return -1; }
   if (load_family()){ lg("arm: REFUSED (car family unknown)"); return -1; }
+  if (g_generic){
+    g_arm_wall=wall_ms(); int done=0;
+    for (int i=0;i<g_ngen;i++){ uintptr_t s=G[i].slot;
+      if (*(uintptr_t*)s==G[i].hook){ G[i].on=1; done++; continue; }
+      if (*(uintptr_t*)s!=G[i].real){ lg("arm[generic]: slot %#lx holds %#lx not %#lx - skipped",(unsigned long)s,(unsigned long)*(uintptr_t*)s,(unsigned long)G[i].real); continue; }
+      if (write_slot(s,G[i].hook) || *(uintptr_t*)s!=G[i].hook){ lg("arm[generic]: FAILED writing slot %#lx",(unsigned long)s); continue; }
+      G[i].on=1; done++; }
+    if (!done){ lg("arm[generic]: no call GOT slot hooked"); return -1; }
+    g_armed=1;
+    lg("ARMED (generic): %s family, %d/%d call GOT slot(s) -> hook; AppNavi's 0x%03X/0x%03X/0x%03X/0x%03X/0x%03X/0x%03X(no route) + TP 0x%03X/0x%03X/0x%03X are dropped while %s is fresh",
+       g_fam,done,g_ngen,MUTE_IDS[0],MUTE_IDS[1],MUTE_IDS[2],MUTE_IDS[3],MUTE_IDS[4],MUTE_IDS[5],MUTE_IDS[6],MUTE_IDS[7],MUTE_IDS[8],P_FLAG);
+    return 0; }
   uintptr_t s=A+A_GOT_CALL;
   if (*(uintptr_t*)s==HOOK){ g_armed=1; lg("arm: already armed"); return 0; }
   if (*(uintptr_t*)s!=g_real_call){ lg("arm: REFUSED slot holds %#lx",(unsigned long)*(uintptr_t*)s); return -1; }
@@ -305,6 +366,11 @@ static int arm(void){
   return 0; }
 static void disarm(const char *why){
   g_armed=0;                                     /* the hook passes everything from now on, even if the slot stays */
+  if (g_generic){
+    for (int i=0;i<g_ngen;i++){ if (!G[i].on) continue; uintptr_t s=G[i].slot;
+      if (*(uintptr_t*)s==G[i].hook){ if (!write_slot(s,G[i].real)){ G[i].on=0; lg("HOOK REMOVED: slot %#lx restored (%s)",(unsigned long)s,why); }
+                                      else lg("disarm[generic]: FAILED restoring slot %#lx (hook stays, passing everything)",(unsigned long)s); } }
+    return; }
   uintptr_t s=A+A_GOT_CALL;
   if (g_valid && *(uintptr_t*)s==HOOK){
     if (!write_slot(s,g_real_call)) lg("HOOK REMOVED: GOT %#lx restored (%s)",(unsigned long)s,why);
@@ -314,7 +380,7 @@ static void disarm(const char *why){
 /* ---------------------------------------------------------------- worker */
 static void status(void){
   lg("STATUS pid=%d fw=%s fam=%s valid=%d armed=%d muting=%d passed=%lu dropped %03X=%lu %03X=%lu %03X=%lu %03X=%lu %03X=%lu %03X=%lu %03X=%lu %03X=%lu %03X=%lu",
-     (int)getpid(),F?F->name:"?",g_fam,g_valid,g_armed,g_mute,g_pass,MUTE_IDS[0],g_drop[0],MUTE_IDS[1],g_drop[1],MUTE_IDS[2],g_drop[2],MUTE_IDS[3],g_drop[3],
+     (int)getpid(),F?F->name:(g_generic?"generic":"?"),g_fam,g_valid,g_armed,g_mute,g_pass,MUTE_IDS[0],g_drop[0],MUTE_IDS[1],g_drop[1],MUTE_IDS[2],g_drop[2],MUTE_IDS[3],g_drop[3],
      MUTE_IDS[4],g_drop[4],MUTE_IDS[5],g_drop[5],MUTE_IDS[6],g_drop[6],MUTE_IDS[7],g_drop[7],MUTE_IDS[8],g_drop[8]); }
 static void handle_cmd(char *c){
   while (*c && isspace((unsigned char)*c)) c++;
