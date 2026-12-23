@@ -261,13 +261,29 @@ static uintptr_t derive_vt(const char *nm, const seg *S, int N) {   /* absolute 
    unique. On 260128 this gives 0x432AD8 (checked against the table). Returns the RVA, 0 = refused. */
 static uintptr_t derive_caap_vt(void) { uintptr_t v = derive_vt("8CAAPCtrl", APPSEG, NAPPSEG); return v ? v - BASE_APP : 0; }
 
+/* AA_NATIVE_GENERIC (default 0): force the firmware-agnostic GENERIC mode even on a recognised build, so it
+   can be exercised on a known car before it is relied on elsewhere. Gated on TRY_UNTESTED=1 (generic mode has
+   not been proven on a car). Read from /tmp/.ndg_settings.conf; env AA_NATIVE_GENERIC overrides for host tests. */
+static int force_generic(void) {
+    static int v = -1; if (v >= 0) return v;
+    const char *e = getenv("AA_NATIVE_GENERIC"); if (e) return v = (e[0] == '1');
+    int gen = 0, unt = 0; FILE *f = fopen("/tmp/.ndg_settings.conf", "r"); char ln[128];
+    if (f) { while (fgets(ln, sizeof ln, f)) {
+        if (!strncmp(ln, "AA_NATIVE_GENERIC=1", 19)) gen = 1;
+        if (!strncmp(ln, "TRY_UNTESTED=1", 14)) unt = 1;
+    } fclose(f); }
+    return v = (gen && unt);
+}
+
 /* pick the table entry and resolve the vtable; 0 = OK */
 static int pick_fw(void) {
     static const uint8_t PRO[] = { 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x89, 0xfb };   /* onStartAAPInterface */
+    int forced = force_generic();
+    if (forced) lg("AA_NATIVE_GENERIC=1 (+TRY_UNTESTED=1): forcing GENERIC mode on this build for testing - the firmware table is ignored");
 #ifdef NDG_FORCE_GENERIC   /* test builds only: exercise the generic mode on a known firmware */
     for (int f = NAPPFW; f < NAPPFW && !FW; f++) {
 #else
-    for (int f = 0; f < NAPPFW && !FW; f++) {
+    for (int f = 0; !forced && f < NAPPFW && !FW; f++) {
 #endif
         uint8_t b[sizeof PRO];
         if (sread(BASE_APP + APPFW[f].onstart, b, sizeof b) || memcmp(b, PRO, sizeof b)) continue;
@@ -279,11 +295,12 @@ static int pick_fw(void) {
         static const char qfi[] = "void CAAPCtrl::onStartAAPInterface()"; int have = 0;
         for (int i = 0; i < NAPPSEG && !have; i++)
             if (!APPSEG[i].w && memmem((const void *)APPSEG[i].lo, APPSEG[i].hi - APPSEG[i].lo, qfi, sizeof qfi)) have = 1;
-        if (!d || !have) { lg("LANDMARK FAIL: AppProjection matches no known firmware and the generic mode is refused (CAAPCtrl vtable %s, slot string %s) -> only 'status'",
+        if (!d || !have) { lg("LANDMARK FAIL: %s and the generic mode could not resolve (CAAPCtrl vtable %s, slot string %s) -> only 'status'",
+                              forced ? "AA_NATIVE_GENERIC forced generic" : "AppProjection matches no known firmware",
                               d ? "derived" : "NOT derived", have ? "present" : "ABSENT"); return -1; }
         FW = &FW_GENERIC; CAAP_VT_RVA = d;
-        lg("AppProjection firmware not in the table -> GENERIC mode (untested): CAAPCtrl vtable %#lx derived from its typeinfo; wireless start only (notice / auto-open / navigation priority refused)",
-           (unsigned long)d);
+        lg("%s -> GENERIC mode (untested): CAAPCtrl vtable %#lx derived from its typeinfo; wireless start only (notice / auto-open / navigation priority refused)",
+           forced ? "AA_NATIVE_GENERIC=1 forced" : "AppProjection firmware not in the table", (unsigned long)d);
         return 0;
     }
     if (FW->caap_vt && d && d != FW->caap_vt) { lg("LANDMARK FAIL: derived CAAPCtrl vtable %#lx != table %#lx", (unsigned long)d, (unsigned long)FW->caap_vt); return -2; }

@@ -89,7 +89,7 @@ nprobe(){ [ -f "$(dirname "$0")/../android-auto/_aa_notice_probe.sh" ] && sh "$(
 nprobe "85-before-ev-inject"
 v1_cleanup
 got=$(sha256sum /app/lib/libreceiver-lib.so 2>/dev/null | cut -c1-64)
-case ",$EXP_RCV," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/libreceiver-lib.so" >>"$L" || { mark "REFUSED: libreceiver-lib.so differs from the validated 260128/260319/240710 builds (got $got)"; finish 2; }
+case ",$EXP_RCV," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/libreceiver-lib.so" >>"$L" || { mark "REFUSED: libreceiver-lib.so is a NEW build - not one of the validated 260128/260319/240710 ones (sha $got). EV model stays off until this sha is added; report it."; finish 2; }
 for f in ndg_inject "$SO"; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${EV_AA_WAIT:-60}; i=0
 # 0.5 s polls: a wired phone can connect seconds after AppProjection starts; arm before that

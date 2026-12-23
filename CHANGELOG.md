@@ -136,6 +136,14 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   firmware builds (unlike `libreceiver-lib`, which is byte-identical), so the bridge now finds each landmark from
   vbtd-51's own exported symbols and byte-checks the receiver handler before hooking, instead of one build's fixed
   addresses. One build serves 260128 / 260319 / 260820; an unknown or changed vbtd-51 is still refused.
+- **A new firmware now says so clearly.** When a build's `libreceiver-lib` / `liblinux-head-unit` is not one of the
+  validated set, the Android Auto EV model and cluster turn-by-turn already refuse to touch it — the hub now says this is
+  a *new firmware build* and shows its hash to report, instead of a bare "differs" line.
+- **Developer: force the Android Auto native helper's generic mode** (`AA_NATIVE_GENERIC=1`, untested, needs
+  `TRY_UNTESTED=1`). The helper normally patches `AppProjection` from a per-build address table; its fallback "generic"
+  mode instead derives what it needs from the app's own C++ type information at run time, for firmware it has never seen.
+  This switch makes it take the generic path on a recognised build too, to prove that path on a known car (wireless start
+  only; `native.log` shows "GENERIC mode"). Off by default.
 - **usb2root: the NDG tile appears without a manual restart** (**thewillwilson**, PR #10; Ioniq 5 / 6, EV6): if Settings
   was opened before NDG started, the launcher reloads the home screen once per boot, only while parked. ERIS is the
   preferred launcher for these cars and needs no reload.

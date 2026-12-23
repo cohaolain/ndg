@@ -77,7 +77,7 @@ if ! grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null \
 fi
 for pair in "libreceiver-lib.so $EXP_RCV" "liblinux-head-unit.so $EXP_LHU"; do set -- $pair
   got=$(sha256sum "/app/lib/$1" 2>/dev/null | cut -c1-64)
-  case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: /app/lib/$1 differs from the validated 260128/260319/240710 builds (got $got)"; finish 2; }; done
+  case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: $1 is a NEW firmware build - not one of the validated 260128/260319/240710 ones (sha $got). aa_nav stays off until this sha is added; report it."; finish 2; }; done
 for f in ndg_inject "$SO" CANService; do [ -f "$BIN/$f" ] || { mark "REFUSED: missing $BIN/$f"; finish 3; }; done
 W=${AA_NAV_WAIT:-60}; i=0
 # 0.5 s polls: a wired phone can connect seconds after AppProjection starts; arm before that
