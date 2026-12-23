@@ -29,7 +29,7 @@ PCS_SH="$NDG_MODS/aa-cluster-tbt/_pcstop.sh"; [ -f "$PCS_SH" ] && . "$PCS_SH" &&
 OLD_DPI=$(get AA_DPI); OLD_NS=$(get AA_NOTICE_SKIP); OLD_AO=$(get AA_AUTO_OPEN); OLD_NF=$(get AA_NAV_FOCUS)
 OLD_EV=$(get AA_EV_MODEL); OLD_EVCAP=$(get AA_EV_CAP_WH)
 OLD_DBG=$(get DEBUG_TOOLS)
-OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_RICH=$(get AA_NAV_RICH); OLD_LATEST=$(get AA_NAV_LATEST); OLD_UNT=$(get TRY_UNTESTED)
+OLD_TBT=$(get AA_CLUSTER_TBT); OLD_PC=$(get AA_PRECOND); OLD_NAVMODE=$(get AA_NAV_MODE)
 [ -n "$PCS_REAL" ] && OLD_PC=$PCS_REAL
 # every KEY=digits already in the settings is kept (future keys too); keys with a choice file take the newest pick.
 # Comments in the stick file are not preserved (it is rewritten as KEY=value lines).
@@ -62,8 +62,10 @@ DPI=$(get AA_DPI)
 NEWAA=0; { [ -n "$OLD_DPI" ] && [ "$DPI" != "$OLD_DPI" ]; } && NEWAA=1
 EV=$(get AA_EV_MODEL); { [ "$EV" = 1 ] && [ "$OLD_EV" != 1 ] && aa_ev_ok; } && NEWAA=1
 TBT=$(get AA_CLUSTER_TBT); PC=$(get AA_PRECOND); [ -n "$PCS_REAL" ] && PC=$PCS_REAL
-want(){ [ "$1" = 1 ] || [ "$2" = 1 ] || [ "$2" = 2 ]; }
-W_OLD=0; want "$OLD_TBT" "$OLD_PC" && W_OLD=1; W_NEW=0; want "$TBT" "$PC" && W_NEW=1
+# the receiver is wanted when cluster TBT or preconditioning is on, OR the AA connection version is 1.6 / latest (mode >= 1):
+# a non-stock version is what the receiver patches, so it must be armed to apply it (and to log+discard unknown messages).
+want(){ [ "$1" = 1 ] || [ "$2" = 1 ] || [ "$2" = 2 ] || [ "$3" = 1 ] || [ "$3" = 2 ]; }
+W_OLD=0; want "$OLD_TBT" "$OLD_PC" "$OLD_NAVMODE" && W_OLD=1; W_NEW=0; want "$TBT" "$PC" "$(get AA_NAV_MODE)" && W_NEW=1
 [ "$W_NEW" = 1 ] && [ "$W_OLD" = 0 ] && NEWAA=1
 RC=0
 if [ "$NEWAA" = 1 ] && [ "$(get AA_AUTO_RECONNECT)" != 0 ] && aa_session_active; then
@@ -103,21 +105,16 @@ if [ "$W_NEW" != "$W_OLD" ]; then
   if [ "$W_NEW" = 1 ] && [ $RC = 1 ]; then :
   elif [ "$W_NEW" = 1 ]; then ( AA_NAV_WAIT=60 sh "$NDG_MODS/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null & echo "cluster TBT: starting (86)" >>"$L"
   else NDG_REVERT=1 sh "$NDG_MODS/aa-cluster-tbt/arm.sh" >>"$L" 2>&1; echo "cluster TBT: off (86 revert: follower stopped + cluster cleared)" >>"$L"; fi; fi
-# AA_NAV_RICH (developer experiment: ask the phone for AA 1.7): straight to an armed receiver over its command pipe; it is
-# negotiated when the phone connects, so it applies from the next phone connection
-if [ "$(get AA_NAV_RICH)" != "$OLD_RICH" ] && [ -p /tmp/aa_nav.cmd ]; then
-  _r=off; [ "$(get AA_NAV_RICH)" = 1 ] && _r=on
-  ( printf 'rich %s\n' "$_r" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _rp=$!   # no reader -> killed after 5 s
-  ( sleep 5; kill "$_rp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
-  echo "AA 1.7 experiment: rich $_r handed to the receiver (applies from the next phone connection)" >>"$L"
-fi
-# AA_NAV_LATEST (UNTESTED experiment: newest AA protocol + discard unknown messages; only with TRY_UNTESTED=1): same pipe
-_lw=off; [ "$(get AA_NAV_LATEST)" = 1 ] && [ "$(get TRY_UNTESTED)" = 1 ] && _lw=on
-_lo=off; [ "$OLD_LATEST" = 1 ] && [ "$OLD_UNT" = 1 ] && _lo=on
-if [ "$_lw" != "$_lo" ] && [ -p /tmp/aa_nav.cmd ]; then
-  ( printf 'latest %s\n' "$_lw" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _lp=$!   # no reader -> killed after 5 s
-  ( sleep 5; kill "$_lp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
-  echo "AA newest-protocol experiment: latest $_lw handed to the receiver (applies from the next phone connection)" >>"$L"
+# AA_NAV_MODE (stock 1.5 / 1.6 / latest 6.2): hand the receiver the aap16 + latest state over its command pipe. The version
+# is negotiated when the phone connects, so it applies from the next phone connection. 0: aap16 off. 1: aap16 on + latest
+# off. 2: aap16 on + latest on. (The receiver binary still speaks the aap16/latest commands; AA_NAV_MODE is the UI over them.)
+if [ "$(get AA_NAV_MODE)" != "$OLD_NAVMODE" ] && [ -p /tmp/aa_nav.cmd ]; then
+  case "$(get AA_NAV_MODE)" in 0) _cmd='aap16 off';; 1) _cmd='aap16 on
+latest off';; *) _cmd='aap16 on
+latest on';; esac
+  ( printf '%s\n' "$_cmd" > /tmp/aa_nav.cmd ) >/dev/null 2>&1 </dev/null & _np=$!   # no reader -> killed after 5 s
+  ( sleep 5; kill "$_np" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
+  echo "AA connection: mode $(get AA_NAV_MODE) handed to the receiver (applies from the next phone connection)" >>"$L"
 fi
 [ $RC = 1 ] && { ( unset NDG_NO_SBUS; sh "$NDG_MODS/android-auto/restart-projection.sh" ) >/dev/null 2>&1 </dev/null & echo "restart projection started: it re-arms every enabled feature" >>"$L"; }
 # CarPlay -> cluster (CP_CLUSTER_TBT, UNTESTED feature, needs TRY_UNTESTED=1 too): while the CarPlay worker runs, make sure

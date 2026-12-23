@@ -16,14 +16,14 @@
 # Tunables: AA_NAV_WAIT (s to wait for AppProjection, default 60; plug: 240)  AA_NAV_START (1: send NavigationStatusStart 0x8001)
 #   AA_NAV_RAWLOG (200: hex-log the first N raw nav messages)  AA_NAV_WATCH (s to copy the shim log to the stick, default 7200)
 #   AA_NAV_DUMP (4000: decoded field dumps of the rich nav messages, discovery)
-#   Stick setting AA_NAV_AAP16 (default 1): the receiver itself asks the phone for AAP 1.6 (rich 0x8006/0x8007: destination,
-#   ETA, lanes, waypoints), wired and wireless. AA_TBT_VER16=1 (old: via the wireless helper only) is no longer needed.
-#   Stick setting AA_NAV_RICH (default 0): 1 = ask for 1.7 instead of 1.6 (experiment: does the phone then send more than one
-#   step / new fields? The receiver logs MULTI-STEP / NEW FIELD lines; features/aa-cluster-tbt/AA-NAV-PROTOCOL.md).
-#   Stick setting AA_NAV_LATEST (default 0, UNTESTED: only with TRY_UNTESTED=1): 1 = ask for the newest Android Auto protocol
-#   the phone knows (6.2) instead; the receiver then logs (UNHANDLED) and discards the message types the car's 1.5 receiver
-#   has no handler for, instead of the factory "unexpected message" reply that makes the phone end the session.
-#   AA_NAV_VER=M.m (environment, developer): another version above 1.7 for that experiment (which step breaks?).
+#   Stick setting AA_NAV_MODE (default 2): the AA protocol version the receiver asks the phone for (one byte in the AA
+#   library, RAM-only, wired and wireless). 0 = stock (factory 1.5). 1 = 1.6 (rich 0x8006/0x8007: destination distance /
+#   ETA, lanes, waypoints -> Google Maps charger preconditioning). 2 = latest (6.2: everything 1.6 has plus parked video
+#   apps; message types the car's 1.5 receiver has no handler for are logged (UNHANDLED) and discarded instead of the
+#   factory "unexpected message" reply that makes the phone end the session). This is written to the receiver's config as
+#   AA_NAV_AAP16 / AA_NAV_RICH / AA_NAV_LATEST, the keys the binary reads. AA_TBT_VER16=1 (old: via the wireless helper)
+#   is no longer needed. AA_NAV_VER=M.m (environment, developer): with mode 2, ask for a specific version above 1.7 to
+#   find which step a phone breaks on.
 . "$(dirname "$0")/../_common.sh"
 BIN="$NDG_CODE/bin"; SO=aa_nav.so
 # 260128, 260319, 240710 (community: an Ioniq 5 AU owner's binaries; every landmark validated, 7/7 hooks armed)
@@ -64,10 +64,17 @@ if [ "${NDG_REVERT:-0}" = 1 ]; then
 fi
 
 sec "S0 guards"
-# the receiver + follower serve BOTH AA features: cluster turn-by-turn (AA_CLUSTER_TBT=1) and Maps -> preconditioning
-# (AA_PRECOND=1/2, the maintainer night). CANService re-checks each setting per frame.
-grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null || grep -q '^AA_PRECOND=[12]' /tmp/.ndg_settings.conf 2>/dev/null \
-  || { mark "REFUSED: neither AA_CLUSTER_TBT=1 nor AA_PRECOND=1/2 (hub > Android Auto)"; finish 2; }
+# the receiver + follower serve THREE AA features: cluster turn-by-turn (AA_CLUSTER_TBT=1), Maps -> preconditioning
+# (AA_PRECOND=1/2), and the AA connection version (AA_NAV_MODE=1/2, default 2 = latest -> parked video). A non-stock
+# version needs the receiver armed to patch the version byte; the follower stays idle unless cluster TBT / precond is on.
+# CANService re-checks each setting per frame. (AA_NAV_MODE unset = the default latest, so arm; only mode 0 = stock skips.)
+# Arm unless the user explicitly chose stock (AA_NAV_MODE=0) AND neither cluster TBT nor preconditioning is on. An absent
+# AA_NAV_MODE is the shipped default (latest), so it arms.
+if ! grep -q '^AA_CLUSTER_TBT=1' /tmp/.ndg_settings.conf 2>/dev/null \
+   && ! grep -q '^AA_PRECOND=[12]' /tmp/.ndg_settings.conf 2>/dev/null \
+   && grep -q '^AA_NAV_MODE=0' /tmp/.ndg_settings.conf 2>/dev/null; then
+  mark "REFUSED: AA connection = Stock (AA_NAV_MODE=0), and neither AA_CLUSTER_TBT=1 nor AA_PRECOND=1/2 (hub > Android Auto)"; finish 2
+fi
 for pair in "libreceiver-lib.so $EXP_RCV" "liblinux-head-unit.so $EXP_LHU"; do set -- $pair
   got=$(sha256sum "/app/lib/$1" 2>/dev/null | cut -c1-64)
   case ",$2," in *",${got:-none},"*) true;; *) false;; esac && echo "  fingerprint OK  /app/lib/$1" >>"$L" || { mark "REFUSED: /app/lib/$1 differs from the validated 260128/260319/240710 builds (got $got)"; finish 2; }; done
@@ -88,12 +95,17 @@ sec "S1 RAM files (tmpfs only)"
 # made by the receiver itself when CarPlay's audio shim loaded it (AppProjection's Smack label): relabel before writing
 command -v chsmack >/dev/null 2>&1 && for _f in "$CONF" "$SLOG" "$SLOG.1" "$REC" "$FIFO"; do [ -e "$_f" ] && chsmack -a '*' "$_f" 2>/dev/null; done
 setv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
-AAP16=$(setv AA_NAV_AAP16); AAP16=${AAP16:-${AA_NAV_AAP16:-1}}     # stick setting; default 1 = ask the phone for AAP 1.6 (rich nav)
-RICH=$(setv AA_NAV_RICH); RICH=${RICH:-${AA_NAV_RICH:-0}}           # stick setting; 1 = ask for 1.7 instead (experiment: more steps / new fields?)
-LATEST=$(setv AA_NAV_LATEST); LATEST=${LATEST:-${AA_NAV_LATEST:-0}}   # stick setting, UNTESTED: 1 = newest protocol (6.2) + discard unknown messages
-if [ "$LATEST" = 1 ] && [ "$(setv TRY_UNTESTED)" != 1 ]; then LATEST=0; echo "  AA_NAV_LATEST=1 ignored: untested, needs TRY_UNTESTED=1 (NDG Settings > Untested features)" >>"$L"; fi
+# AA_NAV_MODE: 0 stock (1.5), 1 = 1.6 (rich nav), 2 = latest (6.2 + discard unknown messages). Default 2.
+MODE=$(setv AA_NAV_MODE)
+if [ -z "$MODE" ]; then   # configs from before AA_NAV_MODE: derive from the old AA_NAV_AAP16/_LATEST keys, else the new default (latest)
+  _l=$(setv AA_NAV_LATEST); _a=$(setv AA_NAV_AAP16)
+  if [ "$_l" = 1 ]; then MODE=2; elif [ "$_a" = 0 ]; then MODE=0; else MODE=2; fi
+  echo "  AA_NAV_MODE not set; derived $MODE from the old AA_NAV_AAP16/_LATEST keys (default latest)" >>"$L"
+fi
+case "$MODE" in 0) AAP16=0; LATEST=0;; 1) AAP16=1; LATEST=0;; *) MODE=2; AAP16=1; LATEST=1;; esac
+RICH=0   # 1.7 is no longer a user choice; AA_NAV_VER (developer, mode 2 only) still asks for a specific version
 case "${AA_NAV_VER:-}" in [1-9].[0-9]|[1-9].[0-9][0-9]) VERX=$AA_NAV_VER;; *) VERX="";; esac
-RAWN=${AA_NAV_RAWLOG:-600}; [ "$RICH" = 1 ] && RAWN=${AA_NAV_RAWLOG:-5000}  # the 1.7 experiment records the raw phone packets
+RAWN=${AA_NAV_RAWLOG:-600}
 { echo "AA_NAV_START=${AA_NAV_START:-1}"; echo "AA_NAV_RAWLOG=$RAWN"; echo "AA_NAV_AUTOARM=1"; echo "AA_NAV_CREATE=1"
   echo "AA_NAV_AAP16=$AAP16"; echo "AA_NAV_RICH=$RICH"; echo "AA_NAV_DUMP=${AA_NAV_DUMP:-4000}"
   echo "AA_NAV_LATEST=$LATEST"; [ -n "$VERX" ] && echo "AA_NAV_VER=$VERX"; } > "$CONF"

@@ -82,15 +82,19 @@ Your choices persist **on the USB stick**, never on the car: `ndg-settings.conf`
   HU CAN-TX listener is not running: N = re-send every N s; with the listener running, frames go on change like the factory nav and
   are re-sent when another app overwrites them), `AA_TBT_APPNAVI` (1 = the factory navigation's own cluster byte layout; 0 = the
   older layout from the first drive).
-  `AA_NAV_AAP16` (1 = ask the phone for AA protocol 1.6, RAM-only one byte in the AA library, so it sends destination
-  distance/ETA, lanes, waypoints; 0 = factory 1.5), `AA_NAV_RICH` (0; 1 = experiment: ask for 1.7 instead of 1.6 to see whether
-  the phone then sends more than one upcoming step or new fields), `AA_NAV_LATEST` (0; UNTESTED, needs `TRY_UNTESTED=1`: 1 = ask
-  for the newest AA protocol the phone knows, 6.2, and log + discard the message types the car's 1.5 receiver has no handler
-  for, `UNHANDLED` lines in aa_nav.log), `AA_NAV_DUMP` (4000 = newer guidance messages logged decoded to aa_nav.log; 0 = off).
+  `AA_NAV_MODE` (the "Android Auto connection" card; 2 = latest, the default): the AA protocol version the receiver asks the
+  phone for (RAM-only one byte in the AA library, wired + wireless). `0` stock (factory 1.5); `1` = 1.6 (rich guidance:
+  destination distance/ETA, lanes, waypoints — feeds the cluster destination page and Maps → charger preconditioning); `2` =
+  latest, the newest the phone knows (6.2), which also unlocks parked video apps such as YouTube (the phone must allow it; at
+  this mode the message types the car's 1.5 receiver cannot handle are logged as `UNHANDLED` in aa_nav.log and discarded
+  instead of ending the session). Applies from the next phone connection. `AA_NAV_DUMP` (4000 = newer guidance messages
+  logged decoded to aa_nav.log; 0 = off). `AA_NAV_VER=M.m` (developer) pins a specific version above 1.7 at mode 2.
 - Current keys: `AA_WIRELESS_AUTO` (0; 1 = AA starts at plug, first thing), `AA_EV_MODEL` (1), `AA_DPI` (240; any 120-320 via
   the AA page presets + −/+), `AA_CLUSTER_TBT` (0), `AA_PRECOND` (0 off / 1 AA destination looks like a charger / 2 any AA
   destination: Maps → battery preconditioning while driving), `AA_PRECOND_CONN` (3 ultra-fast DC; 2 DC; 1 AC),
-  `RECON_AUTO` (0: heavy recon only via tap 69 "Full recon"; 1 = at every plug as before), `SCREEN_INTERVAL` (3 s),
+  `AA_NAV_MODE` (2 = latest, the default; 0 stock 1.5 / 1 = 1.6 rich guidance / 2 latest 6.2 + parked video),
+  `RECON_AUTO` (0: heavy recon only via tap 69 "Full recon"; 1 = at every plug as before),
+  `TELEMETRY_AUTO` (0: telemetry check on demand only), `SCREEN_INTERVAL` (3 s),
   `SCREEN_SKIP_AA` (0), reserved `CP_WIRELESS_AUTO`, `CP_DPI`.
   `AA_EV_CAP_WH` (0 = auto: the car's BMS value, else cars.json's default variant, else 49 kWh; or a battery size in Wh for the Maps EV model; the size picks the car's variant),
   `BAT_PSRC` (Battery page gauge: 0 auto = pack, else motor labelled "motor only"; 1 pack only; 2 motor). Both on the

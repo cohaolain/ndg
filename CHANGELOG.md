@@ -9,6 +9,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 ### Highlights
 
+- **Video apps while parked over Android Auto (YouTube), on by default.** A new "Android Auto connection" card picks the
+  protocol the car asks your phone for: Stock (1.5), 1.6 (nav info for the cluster + charger preconditioning), or Latest
+  (6.2) — which unlocks parked video when your phone allows it. Confirmed on the Inster.
 - **Wi-Fi / SSH** joins networks without a fixed address on cars whose busybox has no DHCP client (**cheesedasher**)
 - **E-GMP:** wheel speeds from 0x0A2, so N Sound and the Speed page follow the car without lag (**cheesedasher**)
 - **E-GMP preconditioning** (Maps and the manual button) now only needs "Untested features"; it heated an EV6's battery
@@ -29,21 +32,25 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### New
 
-- **Android Auto newest-protocol experiment** (`AA_NAV_LATEST`, untested, off by default; needs "Untested features" and
-  Developer tools: Android Auto page › "Android Auto 1.7 experiment" card, second switch): the head unit's Android Auto
-  receiver is Google's library version 1.5 and asks the phone for protocol 1.5 (NDG: 1.6). With the switch on it asks for
-  the newest version the phone knows (6.2 as of Android Auto 18.2). Reading the phone app shows which version turns on
-  what: 4.5 the phone key opens the dialler directly, 5.0 audio without acknowledgements, 5.1 / 6.0 new audio / video
-  "media options" messages, 6.0 parked video apps (YouTube; also needs Android 17 and Google's own rollout on the phone).
-  The 1.5 receiver answers a message type it does not know with "unexpected message", and the phone then ends the
-  session; in this mode NDG logs such a message instead (`UNHANDLED` lines in `aa_nav.log`: channel, type, length, the
-  first three of each kind with their bytes) and discards it. Sessions that asked for 1.x keep the factory behaviour.
-  RAM-only, applies from the next phone connection. Confirmed on one car (Inster, 6.2 negotiated, session stable, parked
-  video playback offered and YouTube usable); the only message the 1.5 receiver could not handle was the phone's
-  energy-forecast update, which was discarded with no ill effect. Still untested on other cars and phones and still off
-  by default: Android Auto may fail to start or misbehave with it, so switch it off again if so, and note that video
-  playback adds load to an already-busy head unit. `AA_NAV_VER=M.m` (developer, environment) asks for another version
-  above 1.7.
+- **Video apps while parked over Android Auto (YouTube), on by default** — a new **Android Auto connection** card on the
+  Android Auto page, a three-way choice (`AA_NAV_MODE`), replacing the old developer "1.7 experiment" and "newest protocol"
+  switches:
+  - **Stock** — the factory protocol 1.5. No rich guidance (the cluster turn-by-turn and the Maps charger preconditioning
+    have nothing to read at this setting).
+  - **1.6** — asks the phone for protocol 1.6: destination distance / ETA, lanes and waypoints. This is what feeds the
+    cluster turn-by-turn and Google Maps → battery preconditioning (charger detection).
+  - **Latest** *(default)* — asks for the newest version the phone knows (6.2 as of Android Auto 18.2), which unlocks
+    parked video apps such as YouTube. Your phone also has to allow it (Android Auto settings then show "Parked video
+    playback available"). Confirmed on the Inster: 6.2 negotiated, session stable, YouTube usable while parked.
+
+  The car's Android Auto receiver is Google's library version 1.5, which answers a message type it does not know with
+  "unexpected message" — and the phone then ends the session. At Latest, NDG instead logs each such message (`UNHANDLED`
+  lines in `aa_nav.log`: channel, type, length and the first few of each kind) and discards it, so the session survives;
+  on the Inster the only message the 1.5 receiver could not handle was the phone's energy-forecast update, discarded with
+  no ill effect. The version byte is RAM-only (wired and wireless) and is agreed when the phone connects, so a change
+  applies from the next connection. If Android Auto will not start or misbehaves on your car/phone, drop back to 1.6 or
+  Stock; Latest also adds some load while video plays. `AA_NAV_VER=M.m` (developer) pins a specific version above 1.7 at
+  Latest, to find which step a phone breaks on.
 - **N Sound brightness** (`NSOUND_BRIGHT`, N Sound page › Loudness and cruising; off by default, not yet heard on a car):
   the engine could sit at full level and still be quieter than music, because most of that level was in lows that door
   speakers and road noise hide. Brightness (Low / Medium / High) trims those lows and opens the exhaust so the level goes

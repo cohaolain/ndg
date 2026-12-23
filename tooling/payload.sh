@@ -500,13 +500,15 @@ if [ "$(setv AA_EV_MODEL)" = 1 ]; then
     echo "EV model: launched in background (waits <=240 s for AppProjection)" >>"$L"; stamp "EV model launched (background)"
   else echo "EV model: REFUSED - car is $([ "$INSTER" = 0 ] && echo "not an Inster (type $_ct)" || echo "of unknown type (start the car with the stick in)"); its range model is the Inster's" >>"$L"; fi
 fi
-# AA turn-by-turn -> cluster (AA_CLUSTER_TBT=1) and Maps -> preconditioning (AA_PRECOND=1/2): 86 injects the nav receiver
-# into AppProjection BEFORE the phone connects and starts the follower (CANService nav-follow, idle = no TX).
+# AA turn-by-turn -> cluster (AA_CLUSTER_TBT=1), Maps -> preconditioning (AA_PRECOND=1/2), and the AA connection version
+# (AA_NAV_MODE=1/2, default 2 = latest): 86 injects the nav receiver into AppProjection BEFORE the phone connects and
+# starts the follower (CANService nav-follow, idle = no TX). A non-stock version (1.6 / latest) needs the receiver armed to
+# patch the version byte and, at latest, to log+discard the messages the 1.5 receiver cannot handle (parked video).
 # Unplug: the watchdog SIGTERMs CANService -> it clears the cluster and exits.
-_pc=$(setv AA_PRECOND)
-if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ]; then
+_pc=$(setv AA_PRECOND); _nm=$(setv AA_NAV_MODE); _nm=${_nm:-2}
+if [ "$(setv AA_CLUSTER_TBT)" = 1 ] || [ "$_pc" = 1 ] || [ "$_pc" = 2 ] || [ "$_nm" = 1 ] || [ "$_nm" = 2 ]; then
   ( AA_NAV_WAIT=240 sh "$CODE/modules/aa-cluster-tbt/arm.sh" ) >/dev/null 2>&1 </dev/null &
-  echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0}: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
+  echo "AA_CLUSTER_TBT=$(setv AA_CLUSTER_TBT) AA_PRECOND=${_pc:-0} AA_NAV_MODE=$_nm: launched in background (nav receiver -> AppProjection, CANService follower)" >>"$L"
 fi
 # AA_NAVI_MUTE=1: navi_mute.so -> AppNavi, so the factory nav's own cluster frames (free-drive lane strips, no-route arrows)
 # stop fighting ours while AA or CarPlay guides; it mutes only while CANService keeps /tmp/.ndg_navi_mute fresh, and
