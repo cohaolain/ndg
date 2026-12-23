@@ -171,6 +171,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   bridge's lines, the hotspot's station events, signal and retry counters, the Wi-Fi driver's kernel lines) and
   `dlt_aa_drop.txt` (the head unit's own reason: a ByeBye from the phone, a ping timeout, a TCP or framing error), with
   each return noted; `native.log` / `vbtd.log` are copied again at every loss and once a minute while they grow.
+- **Wireless Android Auto start is now timed step by step.** Every bring-up mark in the log carries the gap since the
+  previous one (`### up=102.5 +8.7s S9 PHONE_TCP_CONNECTED`), and when the phone connects (or the wait times out) the log
+  prints an ordered breakdown of every step's duration with the slowest called out — so where the ~20–45 s to a connected
+  phone goes is readable straight from `log.txt`, no stopwatch needed.
 
 #### Fixed
 

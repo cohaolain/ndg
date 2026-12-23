@@ -139,9 +139,11 @@ if [ "${NDG_REVERT:-0}" != 1 ]; then
   rmdir "$_lk" 2>/dev/null
 fi
 # release our lock on every exit through finish (a stale pid is ignored by readers anyway, but a clean file avoids doubt)
-finish(){ for _lf in "$LOCKP" "$LOCKW"; do [ "$(cat "$_lf" 2>/dev/null)" = "$$" ] && rm -f "$_lf"; done
+finish(){ command -v aa_timings >/dev/null 2>&1 && aa_timings   # breakdown even on an early exit (stop / inject fail / timeout)
+  for _lf in "$LOCKP" "$LOCKW"; do [ "$(cat "$_lf" 2>/dev/null)" = "$$" ] && rm -f "$_lf"; done
   echo "== module $MOD done rc=${1:-0} $(ts) -> $OUT ==" >>"$L"; ndg_sync_bg; exit "${1:-0}"; }
 STOPF=/tmp/.ndg_aa_stop; [ "${NDG_REVERT:-0}" = 1 ] || rm -f "$STOPF"   # android-auto/wireless-stop.sh creates it -> clean teardown
+PHT=/tmp/.ndg_aa_phase.$$; rm -f "$PHT"   # last mark's uptime: every mark logs the gap since the one before (aa_timings sums it up)
 AAUUID="4DE17A00-52CB-11E6-BDF4-0800200C9A66"
 FORCE=""; [ "${AA_FORCE:-0}" = 1 ] && FORCE=" force"
 pidof1(){ for p in $(pidof "$1" 2>/dev/null); do echo "$p"; return; done; }
@@ -213,8 +215,24 @@ wait_log(){ i=0; while [ $i -lt "$3" ]; do grep -qE "$2" "$1" 2>/dev/null && ret
 # /tmp/.ndg_aa_status = the WIRELESS start's progress line (the AA page + session watcher read it): only full mode
 # writes it. A wired/selftest run's "receiver libraries ready" / "WIRED helper ready in AppProjection" lines made the page
 # show "Starting..." for wireless AA that was never started.
-mark(){ _up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); echo "### up=${_up:-?} $*" >>"$L"
+mark(){ _up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); _up=${_up:-0}
+  _pl=$(cat "$PHT" 2>/dev/null); echo "$_up" > "$PHT" 2>/dev/null; _d=""
+  [ -n "$_pl" ] && _d=$(A="$_up" B="$_pl" awk 'BEGIN{d=ENVIRON["A"]-ENVIRON["B"]; if(d<0)d=0; print "+" int(d*10+0.5)/10 "s"}')
+  echo "### up=$_up${_d:+ $_d} $*" >>"$L"
   [ "$MODE" = full ] && printf '%s %s\n' "$(ts)" "$*" > /tmp/.ndg_aa_status 2>/dev/null; return 0; }
+# the ordered bring-up timeline: the gap before each step, from the ### up= marks, with the slowest steps called out.
+# Where the ~20-45 s to a connected phone actually goes. Printed once (full mode) at the connect decision and at exit.
+aa_timings(){ [ -n "$_TIMED" ] && return 0; _TIMED=1; [ "$MODE" = full ] || return 0; [ -f "$L" ] || return 0
+  { echo "===== AA start timing: gap before each step (from the up= marks) ====="
+    awk '/^### up=/ { up=$2; sub(/^up=/,"",up); up=up+0
+           line=$0; sub(/^### up=[^ ]+ /,"",line); sub(/^\+[0-9.]+s /,"",line)
+           if (seen) { n++; dd[n]=up-prev; ll[n]=line }
+           prev=up; seen=1 }
+         END { for (i=1;i<=n;i++){ x=int(dd[i]*10+0.5)/10; print "  +" x "s  " ll[i] }
+               for (i=1;i<=n;i++) for (j=i+1;j<=n;j++) if (dd[j]>dd[i]) { t=dd[i];dd[i]=dd[j];dd[j]=t; s=ll[i];ll[i]=ll[j];ll[j]=s }
+               print "  --- slowest steps ---"
+               for (i=1;i<=n && i<=6;i++){ x=int(dd[i]*10+0.5)/10; print "  +" x "s  " ll[i] } }' "$L"
+    echo "===== end timing ====="; } >>"$L"; }
 # a Stop (81) / restart during bring-up: honoured between stages, not only once S9 is reached
 chk_stop(){ [ -f "$STOPF" ] || return 0; mark "STOPPED during bring-up ($1) - Stop / restart requested"; teardown "stop at $1"; finish 0; }
 
@@ -580,6 +598,7 @@ done
 rm -f "$SNAP"
 echo "-- AP stations --" >>"$L"; T 4 iw dev "$W0" station dump 2>/dev/null | grep -iE '^Station|signal:' | ndg_scrub >>"$L"
 ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"   # PRIVACY: phone MACs hashed
+aa_timings   # the full bring-up -> connect (or timeout) timeline, once
 case "$got" in
   *PHONE_TCP_CONNECTED*)
     mark "VERDICT: PHONE CONNECTED over Wi-Fi to the native AA server - holding for ${PJ_HOLD}s (unplug = stop)"
