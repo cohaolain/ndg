@@ -225,12 +225,15 @@ Item {
 
     // ---- sidebar: grouped + scrollable; Close pinned below. Entries = ndg_nav.json pages whose module is in this build and
     // allowed on this car (hub.feat), in the order DRIVE, PHONE, TWEAKS, DATA, TOOLS; a group with nothing in it is hidden.
+    // a car MICOM reports as not electric (support "ev":0, e.g. an i30 N): the battery-only pages are left out
+    property var evOnlyPages: ["NdgBattery.qml", "NdgPrecond.qml", "NdgNSound.qml"]
     property var navShown: {
-        var o = [], ps = hub.nav.pages || []
+        var o = [], ps = hub.nav.pages || [], noEv = !!(hub.sup && hub.sup.ev === 0)
         for (var g = 0; g < hub.groups.length; g++) {
             var hdr = false
             for (var i = 0; i < ps.length; i++) {
                 if (ps[i].g !== hub.groups[g] || !hub.feat(ps[i].m)) continue
+                if (noEv && hub.evOnlyPages.indexOf(ps[i].p) >= 0) continue
                 if (!hdr) { if (hub.groups[g] !== "NDG") o.push({ h: hub.groups[g] }); else o.push({ h: " " }); hdr = true }
                 o.push(ps[i])
             }

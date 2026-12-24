@@ -66,6 +66,8 @@ Item {
         catch (e) { return NaN }
     }
     function hv(k) { return hub ? hub.num(k) : NaN }
+    // first key with a value: a car without the Inster's 0x595 / 0x598 still has the coolant temperatures in 0x4DE (Kona, #12)
+    function hvOr(k, k2) { var v = hv(k); return isNaN(v) ? hv(k2) : v }
     // FAST feed power block (ndg_canrx /tmp/.ndg_fast.json "p", 100 ms; hub.f is only refreshed while hub.fastOn):
     // {ok,kw,v,a,mkw,rkw,ckw,ct 0/1 AC/2 DC,clw,hw,ldw}. null = not available -> the 500 ms state JSON is used.
     function fp() { return (hub && hub.fastOn && hub.f && hub.f.p && hub.f.p.ok === 1) ? hub.f.p : null }
@@ -344,8 +346,8 @@ Item {
                 width: parent.width; height: 40; color: "transparent"; radius: 4
                 Text { id: lb2; x: 8; y: 2; text: "Coolant in / out"; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 18; elide: Text.ElideRight
                        width: Math.max(0, Math.min(implicitWidth, parent.width - 24 - 26 - Math.min(vl2.implicitWidth, parent.width * 0.6))) }
-                NdgProv { x: Math.min(lb2.implicitWidth, lb2.width) + 14; y: 3; width: 18; height: 18; radius: 9; info: "Coolant inlet = can1 0x598 B6 (first to warm when the battery heater runs), out = can1 0x595 B0 (follows ~6 s later); the same values are in 0x4DE B1/B2. The names are our reading, not a vendor decode." }
-                Text { id: vl2; anchors.right: parent.right; anchors.rightMargin: 8; y: 1; text: pg.fmtT(pg.hv("BT_INLET")) + " / " + pg.fmtT(pg.hv("BT_OUTLET")) + " °C"; color: "#F0F1F2"
+                NdgProv { x: Math.min(lb2.implicitWidth, lb2.width) + 14; y: 3; width: 18; height: 18; radius: 9; info: "Coolant inlet = can1 0x598 B6 (first to warm when the battery heater runs), out = can1 0x595 B0 (follows ~6 s later); the same values are in 0x4DE B1/B2, shown instead on a car that lacks one of those frames. The names are our reading, not a vendor decode." }
+                Text { id: vl2; anchors.right: parent.right; anchors.rightMargin: 8; y: 1; text: pg.fmtT(pg.hvOr("BT_INLET", "COOL_T1")) + " / " + pg.fmtT(pg.hvOr("BT_OUTLET", "COOL_T2")) + " °C"; color: "#F0F1F2"
                        font.family: "HKMC_FONT_B"; font.pixelSize: 20; elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
                        width: Math.min(implicitWidth, parent.width - 24 - 26 - Math.min(lb2.implicitWidth, parent.width * 0.4)) }
                 Text { x: 8; y: 23; width: parent.width - 16; elide: Text.ElideRight; text: pg.lbl("CAN1 0x598 B6 / 0x595 B0"); color: "#5C6168"; font.family: "HKMC_FONT_R"; font.pixelSize: 13 }

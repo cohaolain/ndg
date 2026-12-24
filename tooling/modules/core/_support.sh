@@ -18,6 +18,10 @@ HERE=$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd); CONF="$HERE/ndg-support.c
 kv(){ sed -n "s/^$1=\(.*\)$/\1/p" "$2" 2>/dev/null | tail -n 1; }
 CT=$(kv CARTYPE $CC); GUI=$(kv GUI $CC); FW=$(kv FW $CC); WIFI=$(kv WIFI_HW $CC); WIFI=${WIFI:--1}; PCB=$(kv PCB $CC); SINON=$(kv SINON $CC); SINON=${SINON:--1}; LAUNCHER=$(kv LAUNCHER $CC); TRY=$(kv TRY_UNTESTED /tmp/.ndg_settings.conf | tr -cd 0-9); TRY=${TRY:-0}
 TRY3=$(kv TRY_3D_CAN /tmp/.ndg_settings.conf | tr -cd 0-9); TRY3=${TRY3:-0}
+# Electric or not, from MICOM's "ECO Type" boot line (ECO= in ndg_car.conf; "EV" on the Inster). 1 = a type with "EV" in it
+# (EV, HEV, PHEV, FCEV), 0 = another type (a petrol / diesel car: i30 N, #18), -1 = not known (line gone from dmesg).
+# The hub hides the battery-only pages when it is 0; nothing else depends on it. Untested on a non-electric car.
+ECO=$(kv ECO $CC | tr -cd 'A-Za-z'); case "$ECO" in '') EVCAR=-1;; *EV*|*ev*) EVCAR=1;; *) EVCAR=0;; esac
 case "$CT" in
   AX) CLASS=inster; NAME="Inster";;
   NE) CLASS=eco3; NAME="Ioniq 5";;  CE) CLASS=eco3; NAME="Ioniq 6";;  CV|CV1) CLASS=eco3; NAME="EV6";;
@@ -80,8 +84,8 @@ if [ -f "$CONF" ]; then
 $_o
 SUPEOF
 else echo "support: $CONF missing - every module treated as tested (older stick layout)"; fi
-printf '{"car":"%s","name":"%s","class":"%s","gui":"%s","fw":"%s","fwok":%s,"fwt":"%s","fwn":"%s","try":%s,"try3d":%s,"wifi":%s,"pcb":"%s","sinon":%s,"t":{%s},"n":{%s}}\n' \
-  "$(js "$CT")" "$(js "$NAME")" "$CLASS" "$(js "$GUI")" "$(js "$FW")" "$FWOK" "$FWT" "$(js "$FWN")" "$TRY" "$TRY3" "$WIFI" "$(js "$PCB")" "$SINON" "$T" "$N" > "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT"
+printf '{"car":"%s","name":"%s","class":"%s","gui":"%s","fw":"%s","fwok":%s,"fwt":"%s","fwn":"%s","try":%s,"try3d":%s,"wifi":%s,"pcb":"%s","sinon":%s,"ev":%s,"t":{%s},"n":{%s}}\n' \
+  "$(js "$CT")" "$(js "$NAME")" "$CLASS" "$(js "$GUI")" "$(js "$FW")" "$FWOK" "$FWT" "$(js "$FWN")" "$TRY" "$TRY3" "$WIFI" "$(js "$PCB")" "$SINON" "$EVCAR" "$T" "$N" > "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT"
 EV=$(printf '%s' "$RUNS" | sed -n 's/^RUN_ev_model=\([01]\)$/\1/p'); [ -z "$EV" ] && EV=0
 if [ -f "$CC" ]; then
   AW=1; [ "$WIFI" = 0 ] && AW=0
@@ -89,5 +93,6 @@ if [ -f "$CC" ]; then
   { printf 'CLASS=%s\nTRY_UNTESTED=%s\n' "$CLASS" "$TRY"; printf '%s' "$RUNS"; echo "EV_MODEL_OK=$EV"; echo "AA_WIRELESS_OK=$AW"; } >> "$CC.tmp" && mv -f "$CC.tmp" "$CC"
 fi
 [ "$WIFI" = 0 ] && echo "support: NO Wi-Fi chip on this head unit (pcb_version ${PCB:-?}) -> wireless Android Auto, Wi-Fi/SSH and pcap locked; wired Android Auto features stay on"
+[ "$EVCAR" = 0 ] && echo "support: not an electric car (ECO type $ECO) -> the hub hides Battery / Power, Preconditioning and N Sound"
 echo "support: $NAME (class $CLASS, gui ${GUI:-?}, fw ${FW:-?} = firmware tier $FWT: $FWN) try-untested=$TRY -> $OUT"
 printf '%s' "$RUNS" | tr '\n' ' ' | sed 's/^/support: /; s/$/\n/'

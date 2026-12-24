@@ -415,6 +415,7 @@ case "$_pvv" in 0x55) _pc=AX;; 0x26) _pc=NE;; 0x37) _pc=CE;; 0x1d) _pc=CV;; 0x0d
 [ -z "$_ct" ] && [ -n "$_pc" ] && { _ct=$_pc; _ctsrc="AppHomeScreen -pvv:$_pvv"; }
 [ -z "$_ct" ] && { _ct=$(sed -n 's/^CARTYPE=\([A-Za-z0-9]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1); _ctsrc="earlier plug this boot"; }
 [ -z "$_gui" ] && _gui=$(sed -n 's/^GUI=\([0-9]\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)
+[ -z "$_eco" ] && _eco=$(sed -n 's/^ECO=\([A-Za-z]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | head -n 1)   # dmesg wrapped: keep an earlier plug's value
 _fw=$(head -n 1 /etc/version.txt 2>/dev/null | tr -cd 'A-Za-z0-9._-' | head -c 40)
 # Inster = AX. 1 = Inster, 0 = another car (Inster-only parts refuse/hide), -1 = unknown.
 case "$_ct" in AX) INSTER=1;; '') INSTER=-1; _ctsrc="not found";; *) INSTER=0;; esac
