@@ -39,6 +39,6 @@ aa_rearm_all(){
 # <<< mod:aa-cluster-tbt
   # wireless last and a few seconds later: the phone must not connect before the receivers above are in
   if { [ "$_w" = 1 ] || [ "$(_aa_set AA_WIRELESS_AUTO)" = 1 ]; } && aa_wireless_ok && [ -f "$NDG_MODS/android-auto/wireless-start.sh" ]; then
-    ( sleep 4; PJ_WAIT=86400 AA_WAIT_APP=60 sh "$NDG_MODS/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
+    ( sleep 4; PJ_WAIT="${PJ_WAIT:-0}" AA_WAIT_APP=60 sh "$NDG_MODS/android-auto/wireless-start.sh" ) >/dev/null 2>&1 </dev/null &
     echo "re-arm: wireless Android Auto (77, in 4 s)" >>"$L"
   elif aa_wired_wanted; then aa_wired_start 60; fi; }

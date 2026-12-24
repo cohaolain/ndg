@@ -90,6 +90,6 @@ case "$act" in
     ( sleep 45; status >/dev/null ) </dev/null >/dev/null 2>&1 &
     # the same start as the hub's Android Auto page and payload.sh (wireless-start.sh starts the second link itself when
     # WIFI_DUAL=1); the stick's hotspot key is read by wireless.sh
-    exec env PJ_WAIT="${PJ_WAIT:-86400}" AA_WAIT_APP="${AA_WAIT_APP:-180}" sh "$M/android-auto/wireless-start.sh" ;;
+    exec env PJ_WAIT="${PJ_WAIT:-0}" AA_WAIT_APP="${AA_WAIT_APP:-180}" sh "$M/android-auto/wireless-start.sh" ;;
   *) echo "usage: _wifi_mode.sh status|home|aa"; exit 2 ;;
 esac

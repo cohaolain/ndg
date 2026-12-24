@@ -133,6 +133,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   unless `COUNTRY=<two letters>` is set in `ndg-projection.conf` on the stick; the Android Auto README says how to set it,
   read it back and undo it, and a host test covers the setting. On an Australian IONIQ 5 wireless Android Auto stopped
   reconnecting after switching from `PT` to `AU` (one eight-minute trial; whether that holds elsewhere is open).
+- **Wireless Android Auto stays discoverable until you stop it** (**JaredReabow**, PR #19): a start from the hub gave up
+  after 5 minutes without a phone and took the hotspot and the Bluetooth service down, so a phone arriving later found
+  nothing until Android Auto was started again. It now waits until the phone connects or Stop is tapped, as the
+  automatic start at plug already did (`PJ_WAIT=<seconds>` still sets a limit). After the first minute it checks every
+  5 s instead of every second. On his IONIQ 5 a start was still waiting 10 hours later; Stop during the wait and a new
+  pairing after a long wait are not yet tried on a car.
 - **Wireless Android Auto Bluetooth bridge resolves vbtd-51 by symbol:** vbtd-51's code addresses differ between
   firmware builds (unlike `libreceiver-lib`, which is byte-identical), so the bridge now finds each landmark from
   vbtd-51's own exported symbols and byte-checks the receiver handler before hooking, instead of one build's fixed
@@ -234,7 +240,7 @@ cheesedasher (Ioniq 5 AU on 240710: the DHCP report, the 0x0A2 wheel speeds, a t
 CarPlay on a Kia Sportage NQ5, 260319), ultragain (the EV6 preconditioning test this relies on), h7io (260820 across the
 S5W_L cars and the Sportage wireless-AA offsets, #13 / #16), LocalPaperAI (addioCable: the CarPlay fixes, 80 MHz hotspot
 and video-tuned connection), thewillwilson (usb2root home-screen reload, PR #10; the imperial-unit encoding),
-JaredReabow (projection-hotspot country, PR #17).
+JaredReabow (projection-hotspot country, PR #17; wireless Android Auto waiting for the phone until stopped, PR #19).
 
 ## v2026.12.18 (18 December 2026)
 
