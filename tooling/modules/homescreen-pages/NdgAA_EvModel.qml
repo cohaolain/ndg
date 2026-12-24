@@ -33,7 +33,7 @@ Item {
     property var sizes: {
         var all = [ { w: 42000, n: "Inster Standard", c: "AX" }, { w: 49000, n: "Inster Long Range", c: "AX" },
                     { w: 58000, n: "EV6 / Ioniq 5 Standard", c: "CV NE" }, { w: 63000, n: "Ioniq 5 Standard (2024)", c: "NE" },
-                    { w: 74000, n: "EV6 Long Range (early)", c: "CV" }, { w: 77400, n: "EV6 / Ioniq 5 / 6 Long Range", c: "CV NE CE" },
+                    { w: 72600, n: "Ioniq 5 Long Range (early, 72.6)", c: "NE" }, { w: 74000, n: "EV6 Long Range (early)", c: "CV" }, { w: 77400, n: "EV6 / Ioniq 5 / 6 Long Range", c: "CV NE CE" },
                     { w: 84000, n: "Ioniq 5 / EV6 Long Range (2024)", c: "NE CV" }, { w: 53000, n: "Ioniq 6 Standard", c: "CE" },
                     { w: 39200, n: "Kona / Niro (first gen) 39", c: "OS DE" }, { w: 64000, n: "Kona / Niro 64", c: "OS DE SG2" },
                     { w: 48400, n: "Kona (second gen) Standard", c: "SX2" }, { w: 64800, n: "Kona (second gen) Long Range", c: "SX2" } ]

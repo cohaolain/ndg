@@ -7,7 +7,8 @@
 #     frame of every bus, rotates at NDG_RECMAX, pause/resume works, and --replay of the recording == --replay of the input
 # 5. battery keys (FIELDS.md): slices of the evening drive (load, battery heating, driver-only toggles), the
 # night AC-charging capture, a synthetic DC charge (charging-curve recorder), null-until-seen, source defaults
-#  7. 3D-High extras from contributors (synthetic frames): BT_MIN/CDOOR, 0x0C832001 SoC, EV6 thermal, 3DH PCST
+#  7. 3D-High extras from contributors (synthetic frames): BT_MIN/CDOOR, 0x0C832001 SoC, EV6 thermal, 3DH PCST,
+#     outside temperature 0x226 / 0x31C, SoH 0x057, climate + 12 V power
 #  6. thermal + power accounting: OTHER_KW parked/heating/driving/charging, DLOSS_KW, coolant pump 0x4DE through a
 #     precondition cycle, COOL_T1/T2, A/C compressor rpm/on, the 2 s cycling history "TH"
 # Usage: ./test_canrx.sh [bin]   (exit 0 = all pass)
@@ -221,6 +222,23 @@ x3 x3b 'CARTYPE=CV1\nOPTCANDB=Generation3High\n' "6000 can0 2FC 8 00 00 EC 1E 00
   && ok "EV6 (CV1): BT_MAX 30 C (0x2FC B3), pump 96 / inlet 20 C / return 18 C (0x364), armed without heat -> PCST 1, EHEAT 700 Wh" \
   || ko "x3b $(J x3b "s['CAR'],s['BT_MIN'],s['BT_MAX'],s['COOL_ACT'],s['BT_INLET'],s['BT_OUTLET'],s['PCST'],s['EHEAT']")"
 [ $HAVECAP = 1 ] && { [ "$(J base "s['CDOOR']")" = None ] && ok "CDOOR null on the 2D capture" || ko "cdoor2d $(J base "s['CDOOR']")"; }
+# After addioCable (77ee7c6, dedca57, 7e0c7db; frame values from its own tests): outside temperature 0x226 B3 - 40 and, on the
+# IONIQ 5 only, 0x31C B0 / 2 - 41 (wins once seen); SoH 0x057 B7 with plausible cell voltages (IONIQ 5 only); the climate
+# system (0x092) and 12 V (0x257) power the EV model's auxiliary draw is taken from.
+x3 x3t 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41" "6001 can0 226 8 13 DB C5 2D 81 50 38 41" \
+   "6002 can0 31C 8 5B 7F 00 01 01 54 6C FF" "6003 can0 226 8 13 DB C5 2D 81 50 38 41" "6004 can0 31C 8 FF 00 00 00 00 00 00 00" \
+   "6005 can0 057 8 9B 0E 96 0E 00 00 00 5E" "6006 can0 057 8 9B 0E 96 0E 00 00 00 31" "6007 can0 057 8 00 00 00 00 00 00 00 64" \
+   "6008 can0 057 8 96 0E 9B 0E 00 00 00 64" "6009 can0 092 8 1F 00 00 00 F0 01 00 00" "6010 can0 257 8 00 95 2B 2B 6E 07 00 95"
+[ "$(J x3t "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_SRC'],s['DATCW'],s['LDCW']")" = "4.5|3DH:31C|94|3DH:057|620|430" ] \
+  && ok "Ioniq 5: outside 4.5 C from 0x31C (0x226 no longer sets it, 0xFF rejected), SoH 94 % (49 %, empty and swapped cell voltages rejected), climate 620 W, 12 V 430 W" \
+  || ko "x3t $(J x3t "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_SRC'],s['DATCW'],s['LDCW']")"
+x3 x3u 'CARTYPE=CV1\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41" "6001 can0 31C 8 5B 7F 00 01 01 54 6C FF" \
+   "6002 can0 057 8 9B 0E 96 0E 00 00 00 5E" "6003 can1 08822501 8 13 DB C5 2D 81 50 38 41"
+[ "$(J x3u "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_OK']")" = "5|3DH:226|None|0" ] \
+  && ok "EV6: outside 5 C from 0x226 (29-bit alias; a first 0 ignored), 0x31C and 0x057 not read (IONIQ 5 only), SOH null" \
+  || ko "x3u $(J x3u "s['AMB'],s['AMB_SRC'],s['SOH'],s['SOH_OK']")"
+x3 x3v 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "6000 can0 226 8 13 DB C5 00 81 50 38 41"
+[ "$(J x3v "s['AMB_OK'],s['SOH']")" = "0|None" ] && ok "3DH: outside temperature and SoH unknown until a real value came" || ko "x3v $(J x3v "s['AMB_OK'],s['SOH']")"
 # cheesedasher (Ioniq 5 AU, 240710): 0x0A2 = four wheel speeds x0.03125 km/h on change; the fast feed takes them, and its speed
 # while a frame is < 1 s old or said standstill (the cluster's 0x1AB otherwise)
 x3 x3w 'CARTYPE=NE\nOPTCANDB=Generation3High\n' "4950 can0 1AB 8 00 00 00 00 00 00 72 00" "4990 can0 0A2 8 70 07 74 07 6C 07 70 07"

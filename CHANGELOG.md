@@ -102,6 +102,19 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **No Bluetooth search for an absent second phone during a wireless session** (untested, off by default: needs
   "Untested features"). From addioCable: the head unit's Bluetooth auto-connect is paused while a phone is connected
   over Wi-Fi and switched back on when the session is lost or ends.
+- **EV model: live values for Google Maps** (untested, off by default: needs "Untested features"; `AA_EV_LIVE=0` keeps
+  them off). After addioCable. With the switch off the model sent is byte for byte the old one.
+  - The measured outside and battery temperature and whether the climate is running; a value the car has not reported
+    is left out instead of a fixed 15 °C.
+  - The live auxiliary draw (cabin heating / A-C, 12 V electronics, battery heater), smoothed so short spikes do not
+    cause reroutes. Works on the Inster and on E-GMP cars, from what the Battery page already decodes.
+  - IONIQ 5: usable capacity follows the battery's state of health while the DC peak power stays. No state-of-health
+    signal is known for the Inster, which keeps the capacity its BMS reports.
+  - A car's own DC charging curve keeps its peak power when the capacity differs from the curve's pack.
+- **IONIQ 5 Long Range 72.6 kWh variant** (community, unverified): 68.0 kWh usable, its own road load (a cold-weather
+  blend with the live values above). Pick "Ioniq 5 Long Range (early, 72.6)" as the battery size.
+- **CAN decode:** outside temperature on 3D-High cars (0x226, IONIQ 5 also 0x31C) and battery state of health on the
+  IONIQ 5.
 - **CarPlay fixes from addioCable** (CarPlay is untested on a car and stays behind "Untested features"):
   - Navigation prompts and alert chimes no longer play at double speed or crash the projection app mid-drive: mono
     prompt audio is converted to the stereo 48 kHz the car's device expects (`cpaac.noupmix` turns it off). No ALSA

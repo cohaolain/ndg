@@ -50,6 +50,9 @@ every 5 min, and is fsynced after open and every 10 s (Oldcustard). SIGTERM clos
 **Sources:** with no `/tmp/.ndg_src.conf` the can1 sources are the default (climate can1 0x5F5/0x5F6, speed 0x4F1;
 range/odometer can0). `42`/`43` still write the file by hand.
 
+**3D-High additions (after addioCable):** `AMB` outside temperature (0x226; IONIQ 5 also 0x31C) and `SOH` battery state of
+health (IONIQ 5 only, 0x057); see [FIELDS.md](FIELDS.md). The Maps EV model uses them when its live values are on.
+
 **Persistence:** none (tmpfs + stick). Tests: `test_canrx.sh` (47 checks: + thermal/power accounting/pump/TH history/drive controls; incl. battery + fast-feed slices of the drive,
 the night AC charge, a synthetic DC charge, driver-only toggles). Build + audit: `build_ndg_canrx.sh`.
 Analysis: `../../analysis/adas_timeline.py`. Docs: `features/power-charts/RECORDING-*.md`.

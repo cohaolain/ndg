@@ -163,8 +163,10 @@ ndg_aa_native), the hotspot radio settings (projection-ap.sh `radio_pre`) and th
   run-time state in vbtd, not proven.)
 - Not ported yet: closing a dead :5288 session at once when the phone leaves the hotspot (TCP_INFO + no stations);
   waiting for AP + IP + DHCP before inviting the phone (compare with S5-S8 first).
-- EV model: battery-health scaling, live heater / 12 V draw, measured outside temperature only, Apple Maps energy axis
-  (E-GMP testers needed for most of it).
+- EV model live values ported 12-24 (`AA_EV_LIVE`, with Untested features), host-tested only. Open: no SoH signal known
+  for the Inster; on 2D the aux values have no age limit (do 0x56A / 0x5F5 repeat?); the 72.6 road load was fitted
+  upstream together with a drivetrain-loss table we do not send; its motor 160 kW / OBC 10.9 kW figures need checking;
+  the aux-by-temperature table is upstream's single table, not per car.
 - CarPlay ports done 12-24 (audio upmix / resampler, theme, teardown, turn order, units), none run on a car. Open:
   - iap2bt `ev.rs` hard-codes the IONIQ 5 77.4 kWh pack and plugs: wrong for the Inster and every other car. Take the
     capacity / connectors from ev-model's `cars.json` profile.

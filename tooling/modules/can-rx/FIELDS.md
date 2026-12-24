@@ -212,6 +212,12 @@ CF_Bms_FstCha) or > 12 kW. Tested in `test_canrx.sh` (load, regen, heater, the r
 | `EHEAT` | battery heater energy sum | 0x25D B3 ×100 | Wh | Med (ultragain) |
 | `PCST` | 0 idle, 1 conditioning **armed** (0x25D d5>>6 == 2), 2 **heating** (0x25D d2 > 0 or 0x2AD d1 b4-5 == 1) | 0x25D, 0x2AD | code | Med (ultragain; the previous build read d5>>6 == 2 as heating) |
 | `COOL_ACT` / `BT_INLET` / `BT_OUTLET` | **EV6 only**: coolant pump (raw), heater inlet °C, return °C | can1 0x364 B3 / B4 / B5 | raw / °C | Med (ultragain) |
+| `AMB` | outside temperature; 0x226 is sent on change and can take minutes after the start (a 0 before any value is ignored). **IONIQ 5 only:** 0x31C, finer and there within seconds; once seen, 0x226 no longer sets it | 0x226 / 0x08822501 B3 − 40, or 0x31C B0 × 0.5 − 41 (`_SRC` `3DH:31C`) | °C | Med (addioCable 77ee7c6; not seen on a car by us) |
+| `SOH` | battery state of health, **IONIQ 5 only**; taken only when the same frame's cell voltages are real (B0B1 highest / B2B3 lowest, mV little-endian, 2.0-4.5 V) and the value is 50-100. `null` until seen | 0x057 / 0x01405502 B7 | % | Med (addioCable dedca57: 94 on a car reading 94.5 % over OBD; not seen on a car by us) |
+
+The EV model (`modules/ev-model`, live values) takes its auxiliary draw from keys that were already here: `DATCW` (3D-High
+0x092, the whole climate system) or `CLIMW` (A/C + PTC), `LDCW` (12 V) and `BT_HEATER`, on 2D and 3D-High cars alike.
+**No state-of-health signal is known on the 2D bus (Inster):** none in the vendor decoders' names or our decodes.
 
 The EV6 is car type `CV1` (`CV`) in the MICOM identity. Every 3D-High decode also needs the 3D-High family (frames or
 optCanDB); frames that arrive before the family is known are held and decoded once it is.

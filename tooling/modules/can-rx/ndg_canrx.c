@@ -148,7 +148,9 @@ enum { KW, LDCW, ACW, PTCW, CLIMW, DATCW, BATW, HEATW, SOC, DTE, DTEC, SPD, SPDU
        U_AUTOLOCK, U_AUTOUNLOCK, U_HLDELAY, U_TURN1T, U_RWIPER, U_WCHG, U_ROA, U_RWINDOW, U_HBA, U_AMB_BRT, U_AMB_DIM,
        U_AMB_DM, U_PDW, U_RVM, U_CLU_WELSND, U_CLU_WIPER, U_CLU_ICY, U_CLU_DM, U_CLU_THEME, U_WASHREC, U_DEHUM, U_DEFOG,
        /* f: 3D-High charge-door state (beckershoff cad1471; Fidel10 car-validated on a 2021 Ioniq 5 Gen5W 260128) */
-       CDOOR, NFLD };
+       CDOOR,
+       /* g: battery state of health, % (IONIQ 5 only, 3DH 0x057; after addioCable dedca57). null until seen */
+       SOH, NFLD };
 #define FIRST_NULLKEY BATT_KW
 static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BATW","HEATW","SOC","DTE","DTEC",
   "SPD","SPDU","ODO","WFL","WFR","WRL","WRR","AMB","GEAR","SCUPOS","CHG","CHGQ","RTIME","RTIMEQ","TSOC","TSOCQ",
@@ -157,7 +159,7 @@ static const char *fname[NFLD] = { "KW","LDCW","ACW","PTCW","CLIMW","DATCW","BAT
   "KW1","DRV_ONLY","OTHER_KW","DLOSS_KW","AC_RPM","AC_ON","PTC_ON","COOL_ACT","COOL_T1","COOL_T2","REGEN_LVL","DRIVE_MODE","MOTOR_NM",
   "U_AUTOLOCK","U_AUTOUNLOCK","U_HLDELAY","U_TURN1T","U_RWIPER","U_WCHG","U_ROA","U_RWINDOW","U_HBA","U_AMB_BRT","U_AMB_DIM",
   "U_AMB_DM","U_PDW","U_RVM","U_CLU_WELSND","U_CLU_WIPER","U_CLU_ICY","U_CLU_DM","U_CLU_THEME","U_WASHREC","U_DEHUM","U_DEFOG",
-  "CDOOR" };
+  "CDOOR","SOH" };
 static double fv[NFLD]; static long ft[NFLD]; static const char *fsrc[NFLD]; static int fset[NFLD];
 static void put(int f, double v, const char *src){ fv[f]=v; ft[f]=now_ms(); fsrc[f]=src; fset[f]=1; }
 static int ok(int f){ return fset[f]; }
@@ -224,6 +226,8 @@ static const char *car_model(const char *code){
   return NULL; }
 /* the Kia EV6 (car-type code CV, or CV1 as an EV6 reported it in ultragain's issue): gates its 3D-High extras */
 static int car_ev6(void){ return !strcmp(car_code,"CV") || !strcmp(car_code,"CV1"); }
+/* the Hyundai IONIQ 5 (car-type code NE): gates the frames addioCable checked on that model only (0x31C, 0x057) */
+static int car_ioniq5(void){ return !strcmp(car_code,"NE"); }
 static const char *famlong(int f){ return f==0?"2D":f==1?"3DLow":f==2?"3DHigh":"?"; }
 /* CAR decision: frames first (what is really on the bus), optCanDB to confirm; if both are known and DISAGREE the car is
  * "unknown" (nothing actionable is shown). Name from the MICOM car-type code, "car <code>" if the code is unmapped,
@@ -604,6 +608,24 @@ static void decode_frame(int ifi, uint32_t id, int eff, const uint8_t *d, int le
   /* ultragain's issue (Kia EV6, can1): 0x364 B3 battery coolant pump (raw), B4 heater inlet degC, B5 return degC. EV6 only. */
   case 0x364: NEED(fam == 2); if (len < 6 || !car_ev6()) return;
     put(COOL_ACT, B(3), "3DH:364"); put(BT_INLET, (int8_t)B(4), "3DH:364"); put(BT_OUTLET, (int8_t)B(5), "3DH:364"); return;
+  /* Outside temperature on 3D-High cars, after addioCable (77ee7c6). 0x226 B3 = degC + 40 in 1 degC steps (a 0 before any
+     value is the frame not filled yet); it is sent on change only and can take minutes after the start. On the IONIQ 5
+     0x31C B0 = (degC + 41) x 2 is finer and there within seconds, so once it was seen 0x226 no longer sets AMB. 0x31C is
+     only checked on the IONIQ 5 (car type NE). */
+  case 0x226: case 0x8822501: NEED(fam == 2); if (len < 4) return;
+    if (!(ok(AMB) && fsrc[AMB] && !strcmp(fsrc[AMB],"3DH:31C")) && B(3) <= 140 && (B(3) != 0 || ok(AMB)))
+      put(AMB, (int)B(3) - 40, "3DH:226");
+    return;
+  case 0x31C: NEED(fam == 2); if (eff || len < 8 || !car_ioniq5()) return;
+    if (B(0) >= 2 && B(0) <= 202) put(AMB, B(0)*0.5 - 41, "3DH:31C");
+    return;
+  /* Battery state of health, after addioCable (dedca57): BMS frame 0x057 (29-bit 0x01405502), B7 = SoH in % (94 on a car
+     that reads 94.5 % over OBD). B0B1 / B2B3 = highest / lowest cell voltage in mV, little endian: they tell a real frame
+     from one the BMS has not filled yet. 50..100 % only. Only checked on the IONIQ 5 (car type NE). */
+  case 0x057: case 0x1405502: NEED(fam == 2); if (len < 8 || !car_ioniq5()) return;
+    { unsigned hi = B(0) | (B(1)<<8), lo = B(2) | (B(3)<<8);
+      if (lo >= 2000 && hi <= 4500 && lo <= hi && B(7) >= 50 && B(7) <= 100) put(SOH, B(7), "3DH:057"); }
+    return;
   case 0x2B7: case 0xAC2B502: NEED(fam == 2); put(DTE, (B(1)&7)*256 + B(0), "3DH:2B7"); return;      /* VCU_DteBaseVal */
   case 0x316: case 0xC431501: NEED(fam == 2); put(DTEC, (B(4)&0x3f)*16 + (B(3)>>4), "3DH:316"); return; /* CLU_EVDTEDisp */
   case 0x227: case 0x8822502: NEED(fam == 2);                                 /* 2D: 0x227 = HU precond TX */

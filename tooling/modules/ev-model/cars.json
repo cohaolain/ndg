@@ -4,7 +4,9 @@
   "A car = its variants (one per battery size). The car is found by the MICOM car type (CARTYPE in /tmp/.ndg_car.conf), else PVV; EV_AA_CAR=<id or car> forces one.",
   "The battery size (setting, else the BMS value via CAN) picks the variant whose band_wh holds it; without a size the car's default variant is used.",
   "Keys left out of a variant take the 'defaults' (the Inster's estimates). curve_kw = DC charger output kW per display-SoC % 0..100 (101 values) for a pack of curve_ref_wh; omit it when unknown (Maps then shows charge time as unknown).",
-  "source: tested (checked on a car) / community / estimate. Add or fix a car by a pull request with a published source."
+  "source: tested (checked on a car) / community / estimate. Add or fix a car by a pull request with a published source.",
+  "nominal_wh = the pack's nominal size (its label), where capacity_wh is the energy per 100 displayed %: a setting equal to nominal_wh selects capacity_wh, and with the live values on the capacity is nominal_wh x the battery's state of health when the car reports it.",
+  "Only used with the live values on (untested, TRY_UNTESTED=1): aux_w_at_c = auxiliary power (climate + 12 V) by outside temperature, [degC, W] points; road_cold = {a_n, c, full_c, none_c}: road load A / C in the cold, all of it at full_c and below, none from none_c up."
  ],
  "defaults": {
   "mass_kg": 1500,
@@ -20,7 +22,17 @@
    [100,10000]
   ],
   "dc_eff": 0.95,
-  "ac_eff": 0.9
+  "ac_eff": 0.9,
+  "aux_w_at_c": [
+   [-20,2800],
+   [-10,1900],
+   [0,1200],
+   [10,650],
+   [20,400],
+   [30,950],
+   [40,1800]
+  ],
+  "_aux_note": "auxiliary + heat-pump climate power by outside temperature from addioCable's EV model (ev.rs AUX_CURVE, one table for every model there); not measured per car"
  },
  "cars": [
   {
@@ -81,8 +93,9 @@
      "source": "community",
      "verified": 0,
      "default": 1,
-     "band_wh": [72000,81000],
+     "band_wh": [74000,81000],
      "capacity_wh": 77400,
+     "nominal_wh": 77400,
      "mass_kg": 2200,
      "motor_w": 168000,
      "road_a_n": 190.0,
@@ -93,6 +106,27 @@
      "curve_ref_wh": 77400,
      "curve_kw": [230,230,230,231,231,231,231,231,232,232,232,232,232,233,233,233,233,233,233,234,234,234,234,234,235,235,235,235,234,234,234,234,233,233,233,232,232,232,231,231,231,231,230,230,230,229,229,229,229,228,228,197,166,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,70,65,59,54,48,46,42,40,36,34,32,30,29,27,26,23,20,17,14,12],
      "note": "Community calibration from Open-HMG/projection-ev-routing docs/ENERGY-MODEL.md and tools/build_ioniq5_model.py (commit f19967f): 77.4 kWh long-range reference, road load A=190 N / C=0.40 fitted on a 2023 Ioniq 5 RWD (highway logs), mass 2200 kg incl. driver/load, motor default RWD 168 kW. DC curve is the referenced 800 V curve resampled to 1% display-SoC steps (charger-side max power; 0.95 efficiency is the NDG default); curve peaks 235 kW, bulk plateau 135 kW, taper from 80%. OBC 10.9 kW. Unverified in NDG: AWD/other tires/ambient and a degraded pack differ; usable capacity should be measured for the individual car."
+    },
+    {
+     "id": "ioniq5-lr-72600",
+     "name": "Hyundai IONIQ 5 Long Range (72.6 kWh)",
+     "source": "community",
+     "verified": 0,
+     "default": 0,
+     "band_wh": [64001,73999],
+     "capacity_wh": 68000,
+     "nominal_wh": 72600,
+     "mass_kg": 2050,
+     "motor_w": 160000,
+     "road_a_n": 173.0,
+     "road_b": 1.75,
+     "road_c": 0.349,
+     "road_cold": {"a_n": 210.0, "c": 0.452, "full_c": 7, "none_c": 16},
+     "dc_peak_w": 235000,
+     "obc_w": 10900,
+     "curve_ref_wh": 68000,
+     "curve_kw": [230,230,230,231,231,231,231,231,232,232,232,232,232,233,233,233,233,233,233,234,234,234,234,234,235,235,235,235,234,234,234,234,233,233,233,232,232,232,231,231,231,231,230,230,230,229,229,229,229,228,228,197,166,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,70,65,59,54,48,46,42,40,36,34,32,30,29,27,26,23,20,17,14,12],
+     "note": "Community data from addioCable's IONIQ 5 72.6 kWh preset (ev.rs, commits 8ad89f1 and dedca57): 68.0 kWh per 100 displayed % (66-70 kWh from pack V x I and the energy counters over two drives of a MY22 car, 73 -> 39 %, 3-7 degC, state of health 94.5 %); road load A=173 N / B=1.75 / C=0.349, in the cold A=210 / C=0.452 (fitted to those two drives, 108 km; held below 3 degC, back to the common values by 16 degC). There the road load was fitted together with a drivetrain-loss table that NDG does not send, so consumption may read low here. Mass 2050 kg (addioCable's E-GMP figure), motor RWD 160 kW and OBC 10.9 kW from published specs. DC curve = the 800 V curve of the 77.4 kWh entry over this pack's energy, peak 235 kW as addioCable keeps it for this pack. Pick it with a battery size of 68000 or 72600 Wh (or EV_AA_CAR=ioniq5-lr-72600). Unverified in NDG."
     }
    ]
   },
