@@ -180,12 +180,12 @@ Item {
     // ---------------- applying changes while a phone is connected ----------------
     NdgCard {
         width: pg.cw; height: 200; title: "Applying changes"; note: "the phone reads these when it connects"
-        help: "EV model, cluster guidance, preconditioning and display size are exchanged with the phone at connection. With this on, switching one on during a session restarts the projection app (screen blanks ~10 s) and re-applies everything that is on. Off: it applies at the next connection."
+        help: "EV model, cluster guidance, preconditioning and display size are exchanged with the phone at connection. With this on, switching one on during a session restarts the projection app (screen blanks ~10 s) and re-applies everything that is on. Off: it applies at the next connection. Wireless only: with a phone on the USB cable (or a wireless adapter in the USB port) the app is not restarted, because the head unit may not take the USB phone back; replug the cable or adapter instead."
         Text { x: 0; y: 0; width: parent.width - 100; elide: Text.ElideRight; color: "#E6E8EA"; font.family: "HKMC_FONT_R"; font.pixelSize: 21; text: "Reconnect automatically" }
         NdgToggle { x: parent.width - 86; y: -8; on: (pg.set.AA_AUTO_RECONNECT === undefined ? 1 : pg.set.AA_AUTO_RECONNECT) === 1
                     onToggled: pg.pick("AA_AUTO_RECONNECT", on ? 0 : 1) }
         Text { x: 0; y: 50; width: parent.width - 10; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; color: "#8A8F96"; font.family: "HKMC_FONT_R"; font.pixelSize: 17
-               text: "On: switching a feature on while a phone is connected restarts Android Auto (screen blanks ~10 s) so it takes effect now. Off: it applies at the next connection." }
+               text: "On: switching a feature on while a phone is connected restarts Android Auto (screen blanks ~10 s) so it takes effect now. Off: it applies at the next connection. A phone on the USB cable is never restarted: replug the cable." }
     }
     }   // Grid
     // the cards of the build's other Android Auto features (one file each, listed per build)

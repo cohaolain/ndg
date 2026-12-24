@@ -368,7 +368,11 @@ static int read_soc_can(void)
 {
     static char buf[16384]; double v, age;
     if (!read_can_json(buf) || !strstr(buf, "\"SOC_OK\":1") || !json_num(buf, "SOC", &v) || v < 0 || v > 100) return -1;
-    if (json_num(buf, "SOC_AGE", &age) && (age < 0 || age > 30000)) return -1;
+    /* 3D-High cars send the SoC frame (0x2FC) only when it changes: a value minutes old is still the current one while
+       ndg_canrx runs (the file's own freshness is checked in read_can_json). On an EV6 the 30 s limit left Maps without
+       a SoC for the whole session (konwin, #8). Other families keep the limit. */
+    int onchange = strstr(buf, "\"SOC_SRC\":\"3DH") != NULL;
+    if (json_num(buf, "SOC_AGE", &age) && (age < 0 || (!onchange && age > 30000))) return -1;
     return (int)v;      /* Oldcustard cdae7fe: floor - the CAN value has 0.5 % resolution and the car's cluster truncates (79.5 % -> 79 %) */
 }
 /* the pack size from the car's own BMS (2D 0x56D CR_Bms_EvEnergyCapa, Wh) when ndg_canrx has it. Used unless

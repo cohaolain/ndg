@@ -69,7 +69,14 @@ W_OLD=0; want "$OLD_TBT" "$OLD_PC" "$OLD_NAVMODE" && W_OLD=1; W_NEW=0; want "$TB
 [ "$W_NEW" = 1 ] && [ "$W_OLD" = 0 ] && NEWAA=1
 RC=0
 if [ "$NEWAA" = 1 ] && [ "$(get AA_AUTO_RECONNECT)" != 0 ] && aa_session_active; then
-  RC=1; echo "phone connected ($AA_SESSION) and a new Android Auto feature/size was switched on -> restarting the projection app so it applies now (AA_AUTO_RECONNECT=1)" >>"$L"; fi
+  # a phone on the USB cable (or a wireless adapter in the USB port): no restart. On an EV6 the restarted app never took
+  # the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s each),
+  # which held up every other screen change until a reset (konwin, #8). The change applies at the next plug-in of the cable.
+  if [ "$AA_SESSION" = wired ]; then
+    echo "phone connected (wired) and a new Android Auto feature/size was switched on: the projection app is NOT restarted for a USB phone -> unplug and replug the cable / adapter once to apply it" >>"$L"
+  else
+    RC=1; echo "phone connected ($AA_SESSION) and a new Android Auto feature/size was switched on -> restarting the projection app so it applies now (AA_AUTO_RECONNECT=1)" >>"$L"
+  fi; fi
 case "$DPI" in ''|*[!0-9]*) DPI=0;; esac
 if [ "$DPI" -ge 100 ] && [ "$DPI" -le 400 ]; then echo "$DPI" > /tmp/.ndg_aa_dpi   # 240 = factory (sent live so a reconnect reverts)
   P=$(pidof AppProjection 2>/dev/null | cut -d' ' -f1)
