@@ -103,10 +103,9 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 **not yet run on 240710**. From his first log on it, pin into the table: the derived CAAPCtrl vtable (logged
 "derived"), the head-unit vtable (logged "from the symbol"), and which landmark group, if any, fails. Still wanted from him:
 - AppProjection's build-id (`readelf -n`), so the table can be keyed by it.
-- vbtd-51 on 240710: no offsets needed any more (the bridge resolves by symbol since d700140), but its hash
-  (1ce5bcb4..) is not in EXP_VBT / PROJ_VBT_HASHES / bridge-ensure.sh, so wireless start still refuses. Before listing it:
-  check on the 240710 binary that the seven symbols and _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM are exported and that
-  VBTSppReceivedDataCfm starts with the RECV_ORIG bytes (his vbtd-51 file, or the 240710 image).
+- vbtd-51 on 240710: no offsets needed (bridge resolves by symbol since d700140) and an unlisted vbtd-51 is now tried
+  with TRY_UNTESTED=1. Its hash (1ce5bcb4..) joins EXP_VBT / PROJ_VBT_HASHES / bridge-ensure.sh once his vbtd.log shows
+  "landmarks VALIDATED" and a phone links (the slot / event layout is not checked at run time).
 - navi_mute on 240710: the plain-overload hook and a landmark-keyed entry (sites 0x2431022 / 0x2ad20f8, PLT / GOT and
   the senders derived at run time) are in; host test test/navi_mute_landmark_test.sh. From his first log: the
   "landmark-keyed" line (derived PLT / GOT should be 0x10c3800 / 0x6352240 if his file offsets equal the addresses) and

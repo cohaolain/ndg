@@ -85,8 +85,11 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Android Auto start on firmware the table does not know** (with "Untested features"): the native helper finds what the
   wireless start needs at run time (the controller from its type information, the start slot by name, the structure
   layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The
-  first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth bridge still needs the
-  validated vbtd, so this helps only where vbtd is unchanged.
+  first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth bridge is tried on an unlisted
+  `vbtd-51` too (same switch): it finds what it needs by symbol name, byte-checks the receive handler and stops unless
+  that validates. It does not check the layout of vbtd's connection table, which is the same on the three builds
+  compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply not link (untested).
+  This is what lets firmware 240710 attempt a wireless start.
 - **CarPlay phone switcher** (`CP_SWITCHER`, off by default, also needs "Untested features"; untested on a car): the CarPlay page lists the phones paired with
   the car while CarPlay runs; tap one to move CarPlay to it (the current session ends first). The list lives in RAM, and
   phone addresses never reach the page or the logs. After addioCable's switcher.

@@ -14,7 +14,11 @@ V=$(aa_stable_pid vbtd-51 5 12 "$L")
 [ -n "$V" ] || V=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe" 2>/dev/null)" = /app/bin/vbtd-51 ] && echo "${p#/proc/}"; done | head -1)
 [ -n "$V" ] || { echo "bridge: vbtd-51 is not running" >>"$L"; exit 3; }
 GOT=$(sha256sum /app/bin/vbtd-51 2>/dev/null | cut -c1-64)
-case ",$VBTHASH," in *",${GOT:-none},"*) ;; *) echo "bridge: refused vbtd firmware fingerprint $GOT" >>"$L"; exit 4;; esac
+# an unlisted vbtd-51: only with "Untested features" (TRY_UNTESTED=1). The bridge resolves its landmarks by symbol and
+# byte-checks the receive handler; the "landmarks VALIDATED" wait below is the gate (exit 7 when it does not validate).
+case ",$VBTHASH," in *",${GOT:-none},"*) ;; *)
+  if [ -n "$GOT" ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null; then echo "bridge: vbtd-51 fingerprint UNKNOWN $GOT - TRY_UNTESTED=1: tried, the bridge's landmark check decides" >>"$L"
+  else echo "bridge: refused vbtd firmware fingerprint $GOT" >>"$L"; exit 4; fi;; esac
 LOCK=/tmp/.ndg_vbtd_bridge.lock; n=0
 while ! mkdir "$LOCK" 2>/dev/null; do
   p=$(cat "$LOCK/pid" 2>/dev/null); [ -n "$p" ] && [ -d "/proc/$p" ] || { rm -rf "$LOCK"; continue; }

@@ -97,18 +97,20 @@ drop_report(){
   ( dltgrab "session lost #$1" "$AA_DROP_PAT" dlt_aa_drop.txt 8; ndg_sync_bg ) </dev/null >/dev/null 2>&1 & }
 MODE="${NDG_AA_MODE:-selftest}"
 BIN="$NDG_CODE/bin"
-# 240710 (cheesedasher): AppProjection / head-unit / receiver only. Its vbtd-51 is not listed: ndg_vbtd_bridge.so has
-# 260128 addresses, so a full (wireless) start still refuses there; wired mode (notice, auto-open, navfocus) runs.
+# 240710 (cheesedasher): AppProjection / head-unit / receiver only. Its vbtd-51 is not listed (never checked against
+# the bridge), so a wireless start there needs TRY_UNTESTED=1 (see fp_generic_ok); wired mode runs without it.
 EXP_APP=8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3,726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50,2ee895c2dcd3574150095ad2dfc51c7b651f5d269e549814f319e144e96afde8,282841b2221205a4aa5cf89857848e48af20bd9c963b9280df2754a1a2bc0a55
 EXP_LHU=11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267,59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865,791a6321ad200be2019906a19170869a676e7067c9402cb7a14b7cca6f1b02aa,8ede4130ca78f39002bb9ef2819f2bda34e6e6778ddf77213b1c408785a93348
 EXP_VBT=55e21d077082e97f56fb113a1d3b216c0f2e63aa02fc4cd754a6593bc6cec9e0,e3347501b573d90e533ee915268d9cbe0a00931d8063d082e427c2af3061a387,36276845dce4d3ff0e7236d30b6e011762f57a3333e22708b37ada248b630b16
 EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cefcd2b091c00cf6bc027c71b03552151ffa652bfef6d484534b94e5c563,4b676f817032513515967ed2dd308e811b737858b9ad180990fec70336e838dd,70e12aed5a5b5c450ad8498dd5fcf75b2946f5f82f0d52df0a1a9f1e2d6c5561
-# Generic mode (TRY_UNTESTED=1): an AppProjection / liblinux-head-unit build not listed above may still be tried: the native
-# helper then derives what the wireless start needs at run time and refuses by itself if anything does not check out
-# (native.log "GENERIC mode"). vbtd-51 and libreceiver-lib stay strict: an unlisted build is refused. libreceiver-lib's
-# RVAs are byte-identical across every validated build, so the shims pin them; the vbtd bridge resolves vbtd-51's moving
-# code symbols by name and byte-checks the receiver prologue - strict and fail-closed either way, no generic derivation.
-fp_generic_ok(){ case "$1" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null;; *) return 1;; esac; }
+# Unlisted builds (TRY_UNTESTED=1): an AppProjection / liblinux-head-unit / vbtd-51 not listed above may still be tried.
+# The native helper then derives what the wireless start needs at run time and refuses by itself if anything does not
+# check out (native.log "GENERIC mode"). The vbtd bridge finds vbtd-51's landmarks by symbol name and byte-checks the
+# receive handler before hooking; bridge-ensure.sh stops unless vbtd.log says "landmarks VALIDATED". NOT checked at run
+# time: the layout of vbtd's connection table and receive event (7 slots x 0xB0, field offsets; the same on 260128 /
+# 260319 / 260820) - on a build where it differs the bridge should find no link, but that is untested.
+# libreceiver-lib stays strict: its shims pin addresses (byte-identical across every validated build).
+fp_generic_ok(){ case "$1" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so|/app/bin/vbtd-51) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null;; *) return 1;; esac; }
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
 # key: payload.sh exports the per-stick one; a start from the hub / a re-arm reads the same file (on-car: a re-armed start
 # used a random key, and CarPlay then refused the shared AP as "different config")
@@ -294,7 +296,7 @@ for pair in "/app/bin/AppProjection $EXP_APP" "/app/lib/liblinux-head-unit.so $E
   [ "$pair" = VB ] && pair=$_vb
   f=${pair% *}; want=${pair#* }; got=$(sha256sum "$f" 2>/dev/null | cut -c1-64)
   if case ",$want," in *",${got:-none},"*) true;; *) false;; esac; then echo "  fingerprint OK  $f" >>"$L"
-  elif [ -n "$got" ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: the native helper's generic mode decides" >>"$L"
+  elif [ -n "$got" ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: tried, its own run-time checks decide" >>"$L"
   else echo "  fingerprint MISMATCH $f got=$got" >>"$L"; ok=0; fi
 done
 [ $ok = 1 ] || { mark "REFUSED: firmware differs from the validated build"; finish 2; }
@@ -320,7 +322,7 @@ if [ "$FAST" = 1 ]; then   # join the background fingerprints (bounded); a hash 
   ok=1; _k=1; while [ "$_k" -le "$FPN" ]; do
     _pr=$(cat "$FPD/$_k.want" 2>/dev/null); f=${_pr% *}; want=${_pr#* }; got=$(cat "$FPD/$_k.got" 2>/dev/null)
     case ",$want," in *",${got:-none},"*) echo "  fingerprint OK  $f" >>"$L";;
-      *) if [ -n "$got" ] && [ "$got" != none ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: the native helper's generic mode decides" >>"$L"
+      *) if [ -n "$got" ] && [ "$got" != none ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: tried, its own run-time checks decide" >>"$L"
          else echo "  fingerprint MISMATCH $f got=${got:-not computed within ${AA_FP_WAIT:-90}s}" >>"$L"; ok=0; fi;; esac
     _k=$((_k+1)); done
   [ "$FPN" -ge 3 ] || ok=0; rm -rf "$FPD"; echo "  fingerprints (parallel) joined after $((_fw/4))s" >>"$L"
