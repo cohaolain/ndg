@@ -764,6 +764,7 @@ static int net_tune_on(void) {
     if (f) { while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "AA_NET_TUNE=0", 13)) v = 0; fclose(f); }
     return v;
 }
+static int lf_rcvtimeo_on(void);
 static unsigned long TUNED[16]; static int TUNED_RB[16], NTUNED;   /* socket inode + the buffer size it got */
 static int tune_fd(int fd, int est) {
     int one = 1, rb = 2 * 1024 * 1024, pr = 5, tos = 0x88, bad = 0;
@@ -772,6 +773,7 @@ static int tune_fd(int fd, int est) {
     bad += setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0;          /* first: IP_TOS also resets the priority */
     bad += setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &pr, sizeof pr) != 0;
     if (est) bad += setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof one) != 0;
+    if (est && lf_rcvtimeo_on()) { struct timeval w = { 120, 0 }; if (!setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &w, sizeof w)) lg("link fix: receive timeout 120 s on the phone connection (fd %d; accepted sockets inherit the listener's 5 s)", fd); }
     int got = 0; socklen_t gl = sizeof got; getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &got, &gl);
     lg("net tune: %s fd %d: rcvbuf %d B, nodelay, priority 5, tos 0x88%s%s", est ? "phone connection" : "listener", fd, got,
        est ? ", quickack" : "", bad ? " (some options refused)" : "");
@@ -809,6 +811,151 @@ static void net_tune(int port, int recheck) {
     }
     closedir(d);
 }
+/* ---------- wireless link fixes: AA_LINK_FIX (untested: only with TRY_UNTESTED=1; AA_LINK_FIX=0 keeps them off) ----------
+ * After addioCable (vendor/aawireless.c, GPL-3.0-or-later), which found both faults in the factory liblinux-head-unit:
+ *   1. PeriodicPingChecker::getTimestamp() is the wall clock. When the head unit corrects its time by more than 3 s (GPS /
+ *      radio time), the ping in flight looks 3 s late and the factory ends a healthy session. -> monotonic clock here.
+ *   2. The ping "no answer" timer is 3000 ms, a wired-USB figure; a Wi-Fi scan or a Bluetooth coexistence pause can take
+ *      longer. -> 15000 ms, only while the device type is wireless (a cable session keeps 3000 ms).
+ *   3. The phone's :5288 socket has a 5 s receive timeout and the factory read treats a timeout as a dead link. -> 120 s on
+ *      the phone connection (the ping checker still watches the link). The listener keeps its factory timeout.
+ * addioCable interposes the symbols with LD_PRELOAD. This helper arrives in a running process, so it redirects the
+ * library's own JUMP_SLOTs instead, found BY NAME in its relocation table (no per-firmware address): a slot is taken only
+ * if its symbol resolves into liblinux-head-unit (libc for setsockopt) and the slot still holds that function or the
+ * library's lazy stub. The three ping slots go in together or not at all. Nothing is ever put back (the .so stays loaded). */
+static volatile int LF_WL;       /* 1 while DeviceManager's device type is wireless (monitor thread) */
+static int LF_ON, LF_PING, LF_SOCK;
+typedef long (*lf_ts_fn)(void *); typedef int (*lf_st_fn)(void *, int *, long, void (*)(int, void *), void *);
+typedef long (*lf_ct_fn)(void *, long, long); typedef int (*lf_so_fn)(int, int, int, const void *, socklen_t);
+static lf_ts_fn lf_o_ts; static lf_st_fn lf_o_st; static lf_ct_fn lf_o_ct; static lf_so_fn lf_o_so; static void *lf_pingcb;
+#define LF_PING_WIRED_MS 3000L
+#define LF_PING_WIFI_MS  15000L
+#define LF_RCVTIMEO_S    120
+static int linkfix_wanted(void) {
+    const char *e = getenv("AA_LINK_FIX"); if (e) return e[0] == '1';       /* host tests */
+    int unt = 0, off = 0; FILE *f = fopen("/tmp/.ndg_settings.conf", "r"); char ln[128];
+    if (f) { while (fgets(ln, sizeof ln, f)) {
+        if (!strncmp(ln, "TRY_UNTESTED=1", 14)) unt = 1;
+        if (!strncmp(ln, "AA_LINK_FIX=0", 13)) off = 1;
+    } fclose(f); }
+    return unt && !off;
+}
+static long hk_lf_ts(void *self) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L + 1000000000L;   /* never 0 after a cold boot */
+    return lf_o_ts(self);
+}
+static int hk_lf_st(void *self, int *key, long ms, void (*cb)(int, void *), void *arg) {
+    if (ms == LF_PING_WIRED_MS && lf_pingcb && (void *)cb == lf_pingcb && LF_WL) {
+        static int once; if (!__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) lg("link fix: ping timeout %ld -> %ld ms for this wireless session", ms, LF_PING_WIFI_MS);
+        ms = LF_PING_WIFI_MS;
+    }
+    return lf_o_st(self, key, ms, cb, arg);
+}
+static long hk_lf_ct(void *self, long rtt, long sent) {
+    if (rtt < 0) rtt = 0;                       /* a ping sent on the old clock, answered on the new one */
+    else if (LF_WL && rtt > LF_PING_WIRED_MS && rtt <= LF_PING_WIFI_MS) {
+        static unsigned n; unsigned k = __atomic_add_fetch(&n, 1, __ATOMIC_RELAXED);
+        if (k <= 30 || k % 50 == 0) lg("link fix: slow ping answer %ld ms tolerated (#%u; the factory limit is %ld ms)", rtt, k, LF_PING_WIRED_MS);
+        rtt = LF_PING_WIRED_MS - 500;
+    } else if (LF_WL && rtt > LF_PING_WIFI_MS) lg("link fix: ping answer %ld ms is over the %ld ms wireless limit", rtt, LF_PING_WIFI_MS);
+    return lf_o_ct(self, rtt, sent);
+}
+static int lf_phone_sock(int fd) {              /* a connected TCP socket on local port 5288 */
+    struct sockaddr_storage a; socklen_t al = sizeof a; int ty = 0; socklen_t tl = sizeof ty;
+    if (getsockname(fd, (struct sockaddr *)&a, &al) || (a.ss_family != AF_INET && a.ss_family != AF_INET6)) return 0;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &ty, &tl) || ty != SOCK_STREAM) return 0;
+    unsigned lp = a.ss_family == AF_INET ? ntohs(((struct sockaddr_in *)&a)->sin_port) : ntohs(((struct sockaddr_in6 *)&a)->sin6_port);
+    if (lp != 5288) return 0;
+    al = sizeof a; return getpeername(fd, (struct sockaddr *)&a, &al) == 0;
+}
+static int hk_lf_so(int fd, int level, int opt, const void *val, socklen_t len) {
+    if (level == SOL_SOCKET && opt == SO_RCVTIMEO && val && len >= (socklen_t)sizeof(struct timeval)) {
+        const struct timeval *tv = val;
+        if (tv->tv_sec > 0 && tv->tv_sec < 30 && lf_phone_sock(fd)) {
+            struct timeval w = { LF_RCVTIMEO_S, 0 }; int e = errno;
+            lg("link fix: receive timeout %lds -> %ds on the phone connection (fd %d)", (long)tv->tv_sec, LF_RCVTIMEO_S, fd); errno = e;
+            return lf_o_so(fd, level, opt, &w, sizeof w);
+        }
+    }
+    return lf_o_so(fd, level, opt, val, len);
+}
+struct lf_dyn { uintptr_t base; const ElfW(Dyn) *dyn; };
+static int lf_phdr(struct dl_phdr_info *i, size_t sz, void *d) {
+    struct lf_dyn *o = d; (void)sz;
+    if (!i->dlpi_name || !strstr(i->dlpi_name, "liblinux-head-unit") || (uintptr_t)i->dlpi_addr != BASE_LHU) return 0;
+    for (int k = 0; k < i->dlpi_phnum; k++) if (i->dlpi_phdr[k].p_type == PT_DYNAMIC) {
+        o->base = i->dlpi_addr; o->dyn = (const ElfW(Dyn) *)(i->dlpi_addr + i->dlpi_phdr[k].p_vaddr); return 1; }
+    return 0;
+}
+static int lf_in_lhu(const void *a) { Dl_info di; return a && dladdr(a, &di) && di.dli_fname && strstr(di.dli_fname, "liblinux-head-unit"); }
+/* the library's JUMP_SLOT for an imported / preemptible symbol, by name; 0 = none */
+static uintptr_t lf_slot(const struct lf_dyn *L, const char *name) {
+    uintptr_t jr = 0, sym = 0, str = 0; size_t jsz = 0, ssz = 0; long plt = 0;
+    for (const ElfW(Dyn) *d = L->dyn; d->d_tag != DT_NULL; d++) {
+        uintptr_t v = d->d_un.d_ptr;
+        switch (d->d_tag) {
+            case DT_JMPREL: jr = v < L->base ? v + L->base : v; break;
+            case DT_SYMTAB: sym = v < L->base ? v + L->base : v; break;
+            case DT_STRTAB: str = v < L->base ? v + L->base : v; break;
+            case DT_PLTRELSZ: jsz = d->d_un.d_val; break;
+            case DT_STRSZ: ssz = d->d_un.d_val; break;
+            case DT_PLTREL: plt = (long)d->d_un.d_val; break;
+        }
+    }
+    if (!jr || !sym || !str || !jsz || plt != DT_RELA) return 0;
+    const ElfW(Rela) *r = (const ElfW(Rela) *)jr; size_t n = jsz / sizeof *r, nl = strlen(name);
+    for (size_t k = 0; k < n; k++) {
+        if (ELF64_R_TYPE(r[k].r_info) != R_X86_64_JUMP_SLOT) continue;
+        const ElfW(Sym) *sy = (const ElfW(Sym) *)sym + ELF64_R_SYM(r[k].r_info);
+        if (ssz && (size_t)sy->st_name + nl >= ssz) continue;
+        if (!strcmp((const char *)str + sy->st_name, name)) return L->base + r[k].r_offset;
+    }
+    return 0;
+}
+static int lf_write(uintptr_t slot, uintptr_t val) {
+    long pg = sysconf(_SC_PAGESIZE); uintptr_t page = slot & ~(uintptr_t)(pg - 1); int prot = -1;
+    FILE *f = fopen("/proc/self/maps", "r"); char line[256]; if (!f) return -1;
+    while (fgets(line, sizeof line, f)) { unsigned long lo, hi; char pm[8]; if (sscanf(line, "%lx-%lx %7s", &lo, &hi, pm) != 3) continue;
+        if (slot >= lo && slot < hi) { prot = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0); break; } }
+    fclose(f); if (prot < 0) return -1;
+    if (!(prot & PROT_WRITE) && mprotect((void *)page, pg, prot | PROT_WRITE)) return -1;
+    __atomic_store_n((uintptr_t *)slot, val, __ATOMIC_SEQ_CST);
+    if (!(prot & PROT_WRITE)) mprotect((void *)page, pg, prot);
+    return 0;
+}
+/* slot + the real function for one symbol; 0 = usable. lhu = the function must live in liblinux-head-unit */
+static int lf_find(const struct lf_dyn *L, const char *name, int lhu, uintptr_t *slot, void **real) {
+    *slot = lf_slot(L, name); *real = dlsym(RTLD_DEFAULT, name);
+    if (!*slot || !*real) { lg("link fix: %s: %s", name, !*slot ? "no slot in liblinux-head-unit" : "symbol not found"); return -1; }
+    if (lhu && !lf_in_lhu(*real)) { lg("link fix: %s resolves outside liblinux-head-unit (someone else interposes it) -> left alone", name); return -1; }
+    uintptr_t cur = rq(*slot);
+    if (cur != (uintptr_t)*real && !lf_in_lhu((void *)cur)) { lg("link fix: %s: the slot already points elsewhere (%#lx) -> left alone", name, (unsigned long)cur); return -1; }
+    return 0;
+}
+static void linkfix_install(void) {
+    if (LF_ON) return;
+    if (!linkfix_wanted()) { lg("link fix: off (untested: needs Untested features on; AA_LINK_FIX=0 keeps it off)"); return; }
+    struct lf_dyn L = { 0, NULL }; dl_iterate_phdr(lf_phdr, &L);
+    if (!L.dyn) { lg("link fix: liblinux-head-unit's dynamic section not found -> nothing changed"); return; }
+    uintptr_t s_ts, s_st, s_ct, s_so; void *r_ts, *r_st, *r_ct, *r_so;
+    lf_pingcb = dlsym(RTLD_DEFAULT, "_Z16pingTimerHandleriPv"); if (!lf_in_lhu(lf_pingcb)) lf_pingcb = NULL;
+    int a = lf_find(&L, "_ZN19PeriodicPingChecker12getTimestampEv", 1, &s_ts, &r_ts),
+        b = lf_find(&L, "_ZN19PeriodicPingChecker12checkTimeoutEll", 1, &s_ct, &r_ct),
+        c = lf_find(&L, "_ZN5Timer9set_timerEPilPFviPvES1_", 1, &s_st, &r_st);
+    if (!a && !b && !c && lf_pingcb) {
+        lf_o_ts = (lf_ts_fn)r_ts; lf_o_ct = (lf_ct_fn)r_ct; lf_o_st = (lf_st_fn)r_st;
+        /* checkTimeout first: it is what makes a clock change mid-ping harmless */
+        if (!lf_write(s_ct, (uintptr_t)hk_lf_ct) && !lf_write(s_st, (uintptr_t)hk_lf_st) && !lf_write(s_ts, (uintptr_t)hk_lf_ts)) LF_PING = 1;
+        lg("link fix: ping checker %s (monotonic clock; %ld ms timeout while wireless)", LF_PING ? "ARMED" : "write FAILED", LF_PING_WIFI_MS);
+    } else lg("link fix: ping checker left stock (a symbol or slot is missing on this firmware)");
+    if (!lf_find(&L, "setsockopt", 0, &s_so, &r_so)) {
+        lf_o_so = (lf_so_fn)r_so; if (!lf_write(s_so, (uintptr_t)hk_lf_so)) LF_SOCK = 1;
+        lg("link fix: phone-connection receive timeout %s (%d s)", LF_SOCK ? "ARMED" : "write FAILED", LF_RCVTIMEO_S);
+    }
+    LF_ON = 1;
+}
+static int lf_rcvtimeo_on(void) { return LF_SOCK; }
 static void *monitor_thread(void *u) {
     (void)u; int l0 = -1, e0 = -1;
     for (int i = 0; i < 20 && !BRIDGE_ON; i++) usleep(50000);
@@ -821,8 +968,10 @@ static void *monitor_thread(void *u) {
         void *m; void *dm = dm_of(&m);
         static int t0 = -9; int t = dm ? dmGetDeviceType(dm) : -1;
         if (t != t0) { lg("DeviceManager deviceType=%d (0 usb,1 wireless,2 none)%s", t, t == 1 ? "  NATIVE_CONNECTED_DEVICE=1" : ""); t0 = t; }
+        LF_WL = t == 1;
         sleep(1);
     }
+    LF_WL = 0;
     return NULL;
 }
 /* opt-in: advertise AAP 1.6 instead of 1.5 (libreceiver-lib Controller::sendVersionRequest builds
@@ -1278,5 +1427,6 @@ __attribute__((constructor)) static void ndg_init(void) {
     NF_OK = OK_LANDMARKS ? nf_landmarks() : -9;
     if (FW) lg("navigation-focus landmarks (%s: slots %#lx / %#lx, sendNaviFocusChange GOT %#lx) %s (%d)", FW->name, (unsigned long)FW->r_fn,
                (unsigned long)FW->f_fn, (unsigned long)FW->snfc_got, NF_OK ? "FAILED -> navfocus stays stock" : "VALIDATED", NF_OK);
+    linkfix_install();
     pthread_t t; pthread_create(&t, NULL, worker, NULL); pthread_detach(t);   /* return to dlopen fast */
 }

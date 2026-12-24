@@ -85,6 +85,24 @@ dltgrab(){   # the car's own DLT lines about the notice / resets / video focus /
 #                       a TCP error, a framing error
 #   native.log, vbtd.log copied again (also once a minute while held, when they grew)
 AA_DROP_PAT='BYEBYE|[Bb]ye[Bb]ye|UNRECOVERABLE_ERROR|TCP_CONNECTION_ERROR|handleTcpConnectionError|Ping Timeout|[Ff]raming [Ee]rror|Disconnected +AndroidAuto|was disconnected from the mobile|disconnect from client|WifiDisconnect|AA-TCP'
+# Untested (only with Untested features on; after addioCable, not seen on our car): while a phone holds the wireless session,
+# the Bluetooth daemon is told not to auto-connect. With a second paired phone that is not in the car it otherwise pages
+# for it every 1-3 minutes on the antenna the Wi-Fi chip shares, heard as short audio / video stutters. "pause" when the
+# phone's connection is up, "resume" when it is lost and at teardown; the marker is in RAM, so a reboot starts factory.
+# A run that finds the marker without a session (a hold that died) resumes first.
+BTPG=/tmp/.ndg_bt_page_paused
+bt_page(){
+  case "$1" in
+    pause) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null || return 0; [ -f "$BTPG" ] && return 0; _b=false;;
+    *) [ -f "$BTPG" ] || return 0; _b=true;;
+  esac
+  _r=$(T 3 dbus-send --session --type=method_call --print-reply --reply-timeout=2000 --dest=org.bluez.Adapter.Adapter.v2_0_lge1 /lge1 \
+       org.bluez.Adapter.Adapter.v2_0.setAutoConnectableAttribute boolean:$_b 2>&1 | tr -s ' \n' ' ' | cut -c1-120)
+  if [ "$_b" = false ]; then : > "$BTPG"
+    _r2=$(T 3 dbus-send --session --type=method_call --print-reply --reply-timeout=2000 --dest=org.bluez.Adapter.Adapter.v2_0_lge1 /lge1 \
+          org.bluez.Adapter.Adapter.v2_0.StartAutoConnect uint32:0 2>&1 | tr -s ' \n' ' ' | cut -c1-120)
+    mark "Bluetooth auto-connect paused for this session (untested): $_r; stop current: $_r2"
+  else rm -f "$BTPG"; mark "Bluetooth auto-connect back on: $_r"; fi; }
 drop_report(){
   mark "session lost #$1 after ${2}s held: no phone connection on :5288 (evidence: lines below, dlt_aa_drop.txt, native.log, vbtd.log)"
   { echo "-- helper + Bluetooth bridge since the last report --"; { tail -n +$((${_rn:-$_n0}+1)) "$NLOG"; tail -n +$((${_rv:-$_v0}+1)) "$VLOG"; } 2>/dev/null | grep -v "aawatch:" | tail -n 40
@@ -247,6 +265,7 @@ chk_stop(){ [ -f "$STOPF" ] || return 0; mark "STOPPED during bring-up ($1) - St
 # ---------------------------------------------------------------- teardown (idempotent; used by revert/unplug/timeout)
 teardown(){
   echo "== teardown ($1) $(ts) ==" >>"$L"
+  bt_page resume
   # fast mode: let a background AP acquire / bridge arm finish first (each is bounded to ~45-60 s) so release wins
   [ -n "${BGD:-}" ] && { bg_rc ap 100 >/dev/null; bg_rc br 50 >/dev/null; rm -rf "$BGD"; BGD=""; }
   _cp_pid=$(cat /tmp/.ndg_carplay.pid 2>/dev/null)
@@ -274,6 +293,7 @@ if [ "${NDG_REVERT:-0}" = 1 ]; then
 fi
 
 sec "S0 guards (mode=$MODE)"
+[ -f "$BTPG" ] && { echo "  a Bluetooth auto-connect pause was left over from an earlier session - switching it back on" >>"$L"; bt_page resume; }
 case "$MODE" in selftest|full|wired) ;; *) mark "REFUSED: unknown NDG_AA_MODE=$MODE"; finish 2;; esac
 mark "S0 starting wireless Android Auto (checks)"   # replaces the previous run's last line at once (full mode only)
 # no Wi-Fi chip (pcb_version 11/12, payload.sh WIFI_HW=0 -> core/_support.sh AA_WIRELESS_OK=0): wireless AA cannot work; wired can
@@ -617,6 +637,7 @@ aa_timings   # the full bring-up -> connect (or timeout) timeline, once
 case "$got" in
   *PHONE_TCP_CONNECTED*)
     mark "VERDICT: PHONE CONNECTED over Wi-Fi to the native AA server - holding for ${PJ_HOLD}s (unplug = stop)"
+    bt_page pause
     # 20 s later: what the factory did with this session (notice / IsAgreed / pending video focus / AA in front)
     # + the car's own DLT lines about the notice (who set the stored flag to 1: handleSystemDefaultSet = a "default set"
     #   D-Bus broadcast, onNotifyFactoryReset = factory reset; and what AppProjection did: init popup / video focus)
@@ -643,8 +664,9 @@ case "$got" in
         _dc=$(grep -c "no established :" "$NLOG" 2>/dev/null); _pc=$(grep -c "PHONE_TCP_CONNECTED on" "$NLOG" 2>/dev/null)
         [ -n "${_dc0:-}" ] || { _dc0=${_dc:-0}; _pc0=${_pc:-0}; _dk=0; _lc=0; }
         if [ "${_dc:-0}" -gt "$_dc0" ]; then _dc0=$_dc; _dk=$((_dk+1)); _dt0=$s
+          bt_page resume
           if [ "$_dk" -le 40 ]; then drop_report "$_dk" "$s"; else mark "session lost #$_dk after ${s}s held (no more evidence this plug: 40 reports written)"; fi; fi
-        [ "${_pc:-0}" -gt "$_pc0" ] && { _pc0=$_pc; mark "phone connected again (#$_pc on this boot; $((s - ${_dt0:-$s}))s after the loss was seen, checked every 10 s)"; }
+        [ "${_pc:-0}" -gt "$_pc0" ] && { _pc0=$_pc; bt_page pause; mark "phone connected again (#$_pc on this boot; $((s - ${_dt0:-$s}))s after the loss was seen, checked every 10 s)"; }
         # once a minute: native.log / vbtd.log to the stick when they grew (a car switched off mid-drive keeps them)
         if [ $((s % 60)) = 0 ]; then _lz=$(wc -c < "$NLOG" 2>/dev/null); [ "${_lz:-0}" != "$_lc" ] && { _lc=$_lz; ndg_scrub_cp "$NLOG" "$OUT/native.log"; ndg_scrub_cp "$VLOG" "$OUT/vbtd.log"; }; fi
       done

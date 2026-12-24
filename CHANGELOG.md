@@ -16,6 +16,7 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **E-GMP:** wheel speeds from 0x0A2, so N Sound and the Speed page follow the car without lag (**cheesedasher**)
 - **E-GMP preconditioning** (Maps and the manual button) now only needs "Untested features"; it heated an EV6's battery
   (**ultragain**)
+- **Maps preconditioning** shows the charger's power and never warms for a charger under 50 kW
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
 - **Less tied to one firmware build.** The Bluetooth bridge now finds what it needs by symbol instead of fixed addresses
   (one build covers 260128 / 260319 / 260820), and the new **260820** image — shared by the Inster, Ioniq 5, Sportage and
@@ -82,6 +83,23 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (set again if the head unit shrinks it), no send delay, quick acknowledgements and Wi-Fi video priority; the kernel's
   buffer limits raised to match, and the Wi-Fi chip's channel-interference hopping off (the hotspot's channel is fixed).
   From addioCable.
+- **Charger power on the Android Auto and Preconditioning pages**: when Google Maps marks a stop as a charging station
+  the pages show its power (for example "180 kW · 48 km · 45 min away"). A charger under 50 kW is never warmed for, now
+  also with "Any destination"; the pages say "under 50 kW: not warmed". A destination without charger data is still
+  warmed for with "Any destination".
+- **Wireless Android Auto link fixes** (untested, off by default: needs "Untested features"; `AA_LINK_FIX=0` keeps them
+  off). From addioCable, which found these on the same factory library; not seen on our car yet. The ping check uses
+  the monotonic clock (a head-unit time correction of more than 3 s no longer ends a healthy session), its timeout is
+  15 s instead of 3 s while the session is wireless, and the phone connection's receive timeout is 120 s instead of 5 s.
+  The slots are found by name in the running library, so no firmware table is involved; the helper's log says what it
+  armed.
+- **Hotspot radio settings** (untested, off by default: needs "Untested features" and `AA_NET_TUNE` on). From addioCable:
+  Wi-Fi Direct scanning off, U-APSD power save off, no off-channel scans while the hotspot runs, and on a European head
+  unit on channels 149-161 a 40 MHz hotspot instead of 80 MHz (80 MHz there reaches into the 5.8 GHz road-toll band).
+  The chip's settings are put back when the hotspot stops.
+- **No Bluetooth search for an absent second phone during a wireless session** (untested, off by default: needs
+  "Untested features"). From addioCable: the head unit's Bluetooth auto-connect is paused while a phone is connected
+  over Wi-Fi and switched back on when the session is lost or ends.
 - **Android Auto start on firmware the table does not know** (with "Untested features"): the native helper finds what the
   wireless start needs at run time (the controller from its type information, the start slot by name, the structure
   layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The

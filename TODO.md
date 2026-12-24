@@ -151,3 +151,20 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 - Kona (#11): the Charging curve page said "no charge seen since plug-in" during a DC session; wants his canrx.log /
   a recording of a charge.
 
+
+## From addioCable v1.2.x (2026-12-24 comparison)
+
+Ported, untested, behind "Untested features": the ping clock / 15 s ping timeout / 120 s receive timeout (`AA_LINK_FIX`,
+ndg_aa_native), the hotspot radio settings (projection-ap.sh `radio_pre`) and the Bluetooth auto-connect pause
+(wireless.sh `bt_page`). On the emulator (260128) the helper found and armed all four slots; nothing has run with a phone.
+- Car test: one wireless drive with Untested features on. Look for "link fix:" in native.log, "ap: radio (untested
+  settings)" and "Bluetooth auto-connect paused" in the module log; check the home-Wi-Fi client still scans after Stop and
+  the phone's Bluetooth reconnects after a walk-away. Is `setAutoConnectableAttribute` kept across a reboot? (Looks like
+  run-time state in vbtd, not proven.)
+- Not ported yet: AudioSink unacknowledged-packet window 1 -> 16 (a member offset in the factory library, needs pinning
+  or a derived check); closing a dead :5288 session at once when the phone leaves the hotspot (TCP_INFO + no stations);
+  waiting for AP + IP + DHCP before inviting the phone (compare with S5-S8 first).
+- EV model: battery-health scaling, live heater / 12 V draw, measured outside temperature only, Apple Maps energy axis
+  (E-GMP testers needed for most of it).
+- CarPlay (no iPhone session on our car yet): mono alert / navigation audio upmix and resampler, iAP2 miles / yards,
+  Google Maps turn order, "Calculating" stuck after a reroute.
