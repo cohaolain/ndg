@@ -70,12 +70,12 @@ Item {
         help: "Does what the car's own navigation does for a charger on the route: one 'charger on route' message when guidance starts or the charger changes, then distance/time to it every 5 s. "
             + "On our car the battery armed < 1 s after it and the heater started ~60 s later. Cancelled like the car does when guidance ends (10 s grace for phone hiccups), Android Auto disconnects, or this is set Off. "
             + "Which stop is a charger: only the phone's own charging-station marking (Maps sets it for a charger destination and for every charging stop it plans, with the charger's power), or a destination you marked with the button below. No guessing from names. "
-            + "The charger's power is shown below. A charger under 50 kW is never warmed for, in either mode. 'Any destination' warms the battery for every other route. Needs the car's battery-conditioning setting ON. "
+            + "The charger's power is shown below. A charger under 50 kW is never warmed for. Needs the car's battery-conditioning setting ON. "
             + "Stop for this route: the car gets the cancel at once and Maps leaves the battery alone until this route ends (guidance stops or the destination changes); your choice above stays saved. Resume undoes it. Also on the Preconditioning page."
         Row { x: 0; y: 0; spacing: 12
             Repeater {
-                model: [ { v: 0, t: "Off", d: "car's own nav only" }, { v: 1, t: "Chargers", d: "stop is a charger" }, { v: 2, t: "Any destination", d: "every route" } ]
-                Rectangle { width: (cc.width - 36 - 24) / 3; height: 70; radius: 14; color: cc.pg ? cc.pg.chip(cc.pcMode === modelData.v) : "#2B2D33"; border.color: cc.pcMode === modelData.v ? "#4CAF62" : "#43464D"
+                model: [ { v: 0, t: "Off", d: "car's own nav only" }, { v: 1, t: "Chargers", d: "stop is a charger" } ]
+                Rectangle { width: (cc.width - 36 - 12) / 2; height: 70; radius: 14; color: cc.pg ? cc.pg.chip(cc.pcMode === modelData.v) : "#2B2D33"; border.color: cc.pcMode === modelData.v ? "#4CAF62" : "#43464D"
                     Text { x: 14; y: 8; width: parent.width - 24; elide: Text.ElideRight; color: "#F4F5F6"; font.family: "HKMC_FONT_B"; font.pixelSize: 22; text: modelData.t }
                     Text { x: 14; y: 42; width: parent.width - 24; elide: Text.ElideRight; color: "#A3A8AE"; font.family: "HKMC_FONT_R"; font.pixelSize: 16; text: modelData.d }
                     MouseArea { anchors.fill: parent; onClicked: if (cc.pg) cc.pg.pick("AA_PRECOND", modelData.v) } } } }

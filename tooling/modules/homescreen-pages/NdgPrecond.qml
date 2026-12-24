@@ -50,7 +50,7 @@ Item {
 
     // ---- Google Maps (Android Auto) preconditioning: filled by the aa-cluster-tbt block below; empty without that module ----
     property string mapsLine: ""            // the relay's last line ("" = none / stale)
-    property int mapsMode: 0                // the stick's choice (0 off, 1 chargers, 2 any destination)
+    property int mapsMode: 0                // the stick's choice (0 off, 1 chargers)
     property bool mapsStopped: false        // stopped for this route (RAM-only)
     property var mapsKm: mapsLine.match(/0x558 (\d+) km (\d+) min/)
     property var mapsKwM: mapsLine.match(/charger (\d+) kW|\((\d+) kW/)     // the charger's rated power, from the phone

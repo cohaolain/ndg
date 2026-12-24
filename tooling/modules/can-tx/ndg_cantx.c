@@ -100,8 +100,8 @@
  *
  * MAPS -> BATTERY PRECONDITIONING WHILE DRIVING (the maintainer night; also inside nav-follow): 0x227 + 0x558 ONLY,
  *   ONLY while ALL hold (the PRECOND interlock): /tmp/.ndg_settings.conf AA_PRECOND=1 (a stop the phone marks as a charging
- *   station, or one the user marked with the AA page button; see pc_match) or 2 (any destination); the AA record is complete, fresh and active with a destination
- *   distance + ETA; CARFAM 2D. Mirrors AppNavi: ONE 0x227 status 2 + connector (AA_PRECOND_CONN, default 3) per
+ *   station, or one the user marked with the AA page button; see pc_match); the AA record is complete, fresh and active with a destination
+ *   distance + ETA; CARFAM 2D or a 3D-High (E-GMP) car. Mirrors AppNavi: ONE 0x227 status 2 + connector (AA_PRECOND_CONN, default 3) per
  *   route / destination change, 0x558 km/min every 5.1 s (vendor >= 5001 ms). Interlock lost (setting off at once;
  *   record stale / guidance ended after a 10 s grace) or SIGTERM -> the vendor CANCEL (0x227 0/0 + 0x558 invalid, exempt).
  *
@@ -265,8 +265,7 @@ static int tx_car_ok(const char *j){ return is_inster_json(j) || is_3d_json(j); 
 static int is_3dh_car(const char *j){ return j && strstr(j,"\"CARFAM\":\"3DH\"") != NULL; }
 static int pc3d_json(const char *j){ return is_3dh_car(j) && !is_inster_json(j) && setting_int("TRY_UNTESTED",0) == 1; }
 static const char *carword(const char *j){
-  if (is_3d_json(j)) return "3D-High car: translated frames (TRY_UNTESTED=1 + TRY_3D_CAN=1; reverse engineered, owner-tested on an IONIQ 6 and an EV6)";
-  if (pc3d_json(j)) return "3D-High car: preconditioning only (TRY_UNTESTED=1; translated 0x0C7 + 0x4ED; heated an EV6's battery, untested on Ioniq 5/6)";
+  if (is_3dh_car(j) && !is_inster_json(j)) return "3D-High car (E-GMP): translated cluster turn-by-turn + preconditioning, on by default (reverse engineered, community-tested on an IONIQ 6 and an EV6; the manual CAN test page still needs TRY_UNTESTED=1 + TRY_3D_CAN=1)";
   if (!is_inster_json(j)) return "NOT an Inster or an opted-in car (needs CARFAM 2D + CARCODE AX, or TRY_UNTESTED=1 on 2D/3DL, or both opt-ins on 3DH)";
   return (is_ax_json(j) && strstr(j,"\"CARFAM\":\"2D\"")) ? "Inster (AX, 2D)" : "untested 2D/3DL car (not an Inster; TRY_UNTESTED=1)"; }
 /* Inster (classic) frame -> the 3D-High frame AppNavi sends for the same content (canDBGen >= 2 branch). 0 = no translation.
@@ -603,11 +602,11 @@ static void interlock(il_t *r){
   if (dry){ if (getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON"); if (getenv("NDG_CANALL")) pa=getenv("NDG_CANALL"); }
   long aj=-1, aa=-1; char *j=slurp(pj,&aj), *a=slurp(pa,&aa);
   char *w=r->why; size_t n=sizeof r->why; int bad=0;
-  if (j){ r->fam2d = strstr(j,"\"CARFAM\":\"2D\"")!=NULL; r->inster = is_inster_json(j); r->car3d = !r->inster && is_3d_json(j);
+  if (j){ r->fam2d = strstr(j,"\"CARFAM\":\"2D\"")!=NULL; r->inster = is_inster_json(j); r->car3d = !r->inster && (is_3d_json(j) || (is_3dh_car(j) && (g_follow || g_ptimer)));
           r->pc3d = !r->inster && pc3d_json(j); }   /* identity: read even if the file is stale (it does not change) */
 #define ADD(...) do{ size_t _l=strlen(w); snprintf(w+_l,n-_l,__VA_ARGS__); }while(0)
   if (j && r->inster && !(is_ax_json(j) && r->fam2d)) ADD("UNTESTED 2D/3DL car, not an Inster (TRY_UNTESTED=1); ");
-  if (r->car3d) ADD("3D-High translation (TRY_UNTESTED=1 + TRY_3D_CAN=1; reverse engineered, owner-tested on an IONIQ 6 and an EV6); ");
+  if (r->car3d) ADD("3D-High translation (cluster turn-by-turn + preconditioning; reverse engineered, community-tested on an IONIQ 6 and an EV6); ");
   else if (r->pc3d) ADD("3D-High preconditioning only (TRY_UNTESTED=1; heated an EV6's battery, untested on Ioniq 5/6); ");
   if (!j || !a){ ADD("NO-DATA: %s missing (is ndg_canrx running?)", !j?pj:pa); free(j); free(a); return; }
   if (aj>FRESH_MS || aa>FRESH_MS){ ADD("STALE: can.json %ldms canall.json %ldms (>%d)", aj, aa, FRESH_MS); free(j); free(a); return; }
@@ -824,10 +823,11 @@ static void pc_match(const char *name, pc_match_t *m){
     while (n++<200 && fgets(l,sizeof l,f)){ char e[160]; pc_trimlow(l,e,sizeof e);
       if (e[0] && e[0]!='#' && !strcmp(lo,e)){ m->hit=1; m->conn=0; snprintf(m->rule,sizeof m->rule,"marked by you as a charger (this-is-a-charger button)"); fclose(f); return; } }
     fclose(f); } }
-/* the relay target: first charger among the destinations (mode 1) or the final destination (mode 2) */
+/* the relay target: first charger among the destinations (AA_PRECOND=1; "Any destination" removed) */
 typedef struct { int ok; char name[100]; long m, s, kw; int hh, mm, conn, ac_only, idx, n; char rule[120]; } pc_tgt_t;   /* kw: the phone's rated charger power, -1 unknown */
 static void pc_target(const aanav_t *n, int mode, pc_tgt_t *t){
   memset(t,0,sizeof *t); t->m=t->s=t->kw=-1; t->hh=t->mm=-1; t->idx=-1;
+  if (mode==2) mode=1;   /* "Any destination" removed: a stale setting falls back to charging stops */
   char items[8][100]; int ni=0;
   if (n->dests[0]){ const char *p=n->dests; while (*p && ni<8){ const char *q=strstr(p," | "); size_t l=q?(size_t)(q-p):strlen(p);
       if (l>=sizeof items[0]) l=sizeof items[0]-1; memcpy(items[ni],p,l); items[ni][l]=0; ni++; if (!q) break; p=q+3; } }
@@ -838,15 +838,11 @@ static void pc_target(const aanav_t *n, int mode, pc_tgt_t *t){
   long ckw[8]; int anyc=0; for (int i=0;i<8;i++) ckw[i]=-1;
   { const char *p=n->dchg; for (int i=0;i<8 && *p;i++){ long kw; if (*p!='-' && sscanf(p,"%ld/",&kw)==1){ ckw[i]=kw; anyc=1; }
       const char *q=strchr(p,'|'); if (!q) break; p=q+1; } }
-  /* under 50 kW is never warmed for, in either mode (the maintainer): mode 2 only when the phone gave no power or >= 50 kW */
-  if (mode==2){ pick = ni ? ni-1 : -1; snprintf(t->rule,sizeof t->rule,"any destination (AA_PRECOND=2)");
-    if (pick>=0 && pick<8 && ckw[pick]>=0){ t->kw=ckw[pick]; t->ac_only = ckw[pick]<50; if (!t->ac_only) t->conn = ckw[pick]>=150 ? 3 : 2;
-      snprintf(t->rule,sizeof t->rule,"any destination (AA_PRECOND=2), the phone's charging-station field (%ld kW)",ckw[pick]); } }
-  else if (anyc){ for (int i=0;i<ni && i<8;i++) if (ckw[i]>=0){ pick=i; t->kw=ckw[i];
+  /* under 50 kW is never warmed for (the maintainer): a charger stop is used only when the phone gave >= 50 kW */
+  if (anyc){ for (int i=0;i<ni && i<8;i++) if (ckw[i]>=0){ pick=i; t->kw=ckw[i];
       t->conn = ckw[i]>=150 ? 3 : ckw[i]>=50 ? 2 : 0; t->ac_only = ckw[i]<50;
       snprintf(t->rule,sizeof t->rule,"the phone's charging-station field (%ld kW)",ckw[i]); break; } }
-  if (mode!=2 && pick<0) for (int i=0;i<ni;i++){ pc_match(items[i],&pm); if (pm.hit){ pick=i; snprintf(t->rule,sizeof t->rule,"%s",pm.rule); t->ac_only=0; t->conn=0; break; } }
-  if (pick<0 && mode==2 && !ni){ pick=0; }                     /* no names at all: the final destination's numbers */
+  if (pick<0) for (int i=0;i<ni;i++){ pc_match(items[i],&pm); if (pm.hit){ pick=i; snprintf(t->rule,sizeof t->rule,"%s",pm.rule); t->ac_only=0; t->conn=0; break; } }
   if (pick<0) return;
   t->idx=pick; snprintf(t->name,sizeof t->name,"%s",pick<ni?items[pick]:n->dest_name);
   /* its distance/time: the matching wps item "m/eta/s" (route order), else the final destination / next stop numbers */
@@ -866,9 +862,9 @@ static const char *hide_name(const char *s, char *b){
   snprintf(b,40,"(text hidden, %d chars)",n); return b; }
 /* the PRECOND interlock (0x227/0x558 while driving): 1 = TX allowed; why = human text either way */
 static int pc_follow_ok(aanav_t *n, char *why, size_t wn){
-  int mode=setting_int("AA_PRECOND",0); aanav_read(n);
+  int mode=setting_int("AA_PRECOND",0); if (mode==2) mode=1; aanav_read(n);
   long aj=-1; const char *pj=P_CANJSON; if (dry && getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON");
-  char *j=slurp(pj,&aj); int fam2d = tx_car_ok(j) || pc3d_json(j); char cw[200]; snprintf(cw,sizeof cw,"%s",carword(j)); free(j);
+  char *j=slurp(pj,&aj); int fam2d = tx_car_ok(j) || pc3d_json(j) || (is_3dh_car(j) && !is_inster_json(j)); char cw[200]; snprintf(cw,sizeof cw,"%s",carword(j)); free(j);
   int fresh = n->ok_rec && n->age>=-1000 && n->age<=FOLLOW_STALE_MS;
   pc_tgt_t t; pc_target(n,mode,&t);
   int dest = n->dest_m>=0 && (n->eta_s>=0 || n->eta_hh>=0);
@@ -879,7 +875,7 @@ static int pc_follow_ok(aanav_t *n, char *why, size_t wn){
   snprintf(why,wn,"setting AA_PRECOND=%d; nav record %s; guidance %s; destination %s %s; car %s",
            mode, !n->ok_rec?"MISSING/INCOMPLETE":fresh?"fresh":"STALE", n->active?"ACTIVE":"inactive",
            dest?"known":"UNKNOWN", tg, cw);
-  return (mode==1||mode==2) && t.idx>=0 && t.ok && !t.ac_only && fresh && n->active && fam2d; }
+  return mode==1 && t.idx>=0 && t.ok && !t.ac_only && fresh && n->active && fam2d; }
 /* a nav record (src 1 = AA: bin/aa_nav.so in AppProjection; src 2 = CarPlay: iap2bt's route guidance) */
 static void nav_read_file(const char *pn, int src, aanav_t *n){
   memset(n,0,sizeof *n); n->src=src; n->mv=-1; n->dist=n->dest_m=n->eta_s=-1; n->eta_hh=n->eta_mm=-1; n->age=-1; n->angle=-1; n->disp_unit=-1; n->disp_e3=-1;
@@ -936,7 +932,9 @@ static int follow_ok(aanav_t *n, char *why, size_t wn){
   int st=setting_on(), cpe=cp_enabled(), cps=setting_int("CP_CLUSTER_TBT",0);
   aanav_t aa, cp; aanav_read(&aa); cpnav_read(&cp);
   long aj=-1; const char *pj=P_CANJSON; if (dry && getenv("NDG_CANJSON")) pj=getenv("NDG_CANJSON");
-  char *j=slurp(pj,&aj); int carok = tx_car_ok(j); char cw[200]; snprintf(cw,sizeof cw,"%s",carword(j)); free(j);
+  /* the automatic cluster-TBT follower is un-gated on a 3D-High (E-GMP) car: it translates to the frames AppNavi sends
+     (0x4CC etc.), no opt-ins needed - only the manual CAN test page still wants TRY_UNTESTED + TRY_3D_CAN (is_3d_json) */
+  char *j=slurp(pj,&aj); int carok = tx_car_ok(j) || (is_3dh_car(j) && !is_inster_json(j)); char cw[200]; snprintf(cw,sizeof cw,"%s",carword(j)); free(j);
   int aa_live = st && rec_fresh(&aa) && aa.active, cp_live = cpe && rec_fresh(&cp) && cp.active;
   int src=1, both=0;
   if (aa_live && cp_live){ both=1; src = g_cur_src ? g_cur_src : (aa.age<=cp.age ? 1 : 2); }
@@ -1583,9 +1581,8 @@ static int pc_relay_step(int lockheld, int carnav){
   if (strcmp(why,pc_lastwhy)){ if (ok || pc_on || setting_int("AA_PRECOND",0)) { logf_("precond-relay: %s - %s",ok?"GO":"hold",why); write_status(why); } snprintf(pc_lastwhy,sizeof pc_lastwhy,"%s",why); }
   if (!ok){
     if (!pc_on) return 0;
-    pc_tgt_t t0; int md=setting_int("AA_PRECOND",0); pc_target(&n,md,&t0);
-    int off = md==0 || (md==1 && n.ok_rec && n.active && (t0.idx<0 || t0.ac_only) && (n.dest_name[0] || n.dests[0]))
-              || (md==2 && n.ok_rec && n.active && t0.ac_only);
+    pc_tgt_t t0; int md=setting_int("AA_PRECOND",0); if (md==2) md=1; pc_target(&n,md,&t0);
+    int off = md==0 || (md==1 && n.ok_rec && n.active && (t0.idx<0 || t0.ac_only) && (n.dest_name[0] || n.dests[0]));
     if (pc_lost<0) pc_lost=now;
     if ((off || now-pc_lost>=PC_GRACE_MS) && lockheld) pc_relay_cancel(off?"setting off / destination no longer a charger":"guidance ended or record stale > 10 s");
     return pc_on; }

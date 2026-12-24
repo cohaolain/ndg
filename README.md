@@ -55,7 +55,7 @@ Taken in the development VM (the car's real 260128 user space, software renderin
 | ![Telemetry](tooling/docs/img/telemetry.png) **Telemetry** (developer tool): what the car can upload, and does it mention these tools? | ![Tools](tooling/docs/img/tools.png) **Tools**: reloads and probes |
 | ![CAN TX test](tooling/docs/img/cantx.png) **CAN TX test** (developer tool, parked only, allow-list) | ![Wi-Fi / SSH](tooling/docs/img/wifi.png) **Wi-Fi / SSH** (developer tool) |
 | ![Payloads](tooling/docs/img/payloads.png) **Payloads**: your own scripts from the stick | ![Info](tooling/docs/img/info.png) **Info**: car, software, build |
-| ![Untested guard](tooling/docs/img/guard-untested-kona.png) On another car (here: Kona Electric), **untested** pages open behind a warning | ![Theory](tooling/docs/img/guard-theory-ioniq5.png) On 3D-High cars (here: Ioniq 5) **CAN transmit is theory**: a second opt-in |
+| ![Untested guard](tooling/docs/img/guard-untested-kona.png) On another car (here: Kona Electric), **untested** pages open behind a warning | ![Theory](tooling/docs/img/guard-theory-ioniq5.png) On 3D-High cars (here: Ioniq 5) the **manual CAN transmit test page is theory**: a second opt-in (the automatic cluster turn-by-turn and preconditioning are on by default) |
 
 `tooling/docs/shoot-pages.sh` regenerates these from the VM.
 
@@ -66,10 +66,10 @@ Status is measured on the Inster. The three car columns say how each feature is 
 - 🟢 **expected**: same firmware binaries and self-checking, but not tried there;
 - 🟡 **untested (opt-in)**: shown with an "untested" tag; the page opens behind a warning and runs only after **Try it anyway**
   (saved per stick, switch off in NDG Settings);
-- 🧪 **theory (2 opt-ins)**: built from reverse engineering, never tried by us. It runs only after **Allow theory**, which
-  sets `TRY_UNTESTED=1` and `TRY_3D_CAN=1`. This applies to the CAN transmit features on 3D-High cars
-  ([`features/can-tx/3D-HIGH-TX.md`](features/can-tx/3D-HIGH-TX.md)); owners have since tried them on an IONIQ 6 and an
-  EV6 (see below);
+- 🧪 **theory (2 opt-ins)**: built from reverse engineering. It runs only after **Allow theory**, which sets
+  `TRY_UNTESTED=1` and `TRY_3D_CAN=1`. This now applies only to the **manual CAN transmit test page** on 3D-High cars
+  ([`features/can-tx/3D-HIGH-TX.md`](features/can-tx/3D-HIGH-TX.md)); the automatic cluster turn-by-turn and
+  preconditioning on those cars are on by default (see below);
 - 🔒 **locked**: shown for reference, always refused.
 
 CAN transmit (cluster turn-by-turn, preconditioning) on another car:
@@ -77,9 +77,12 @@ CAN transmit (cluster turn-by-turn, preconditioning) on another car:
 - **2D and 3D-Low cars** (Kona, Niro, Soul, …) use the same messages as the Inster. The head unit's own navigation sends
   one set for both. These are untested and run after **Try it anyway**.
 - **3D-High cars** (Ioniq 5/6, EV6) get the frames translated to the IDs and layouts the head unit's own navigation uses
-  there. We call that **theory** because we have no such car, but owners have tried it: on an IONIQ 6 (fw 260319,
-  Oldcustard) the cluster turn-by-turn was driven, and on an EV6 (fw 260128, ultragain, #4) route, distance / ETA and turn
-  prompts showed on the cluster and Maps-started preconditioning heated the battery (about 5 kW, snowflake on the cluster).
+  there, and these are **on by default** — the automatic cluster turn-by-turn and the Maps / manual preconditioning need
+  nothing switched on. They were reverse engineered and community-tested: on an IONIQ 6 (fw 260319, Oldcustard) the
+  cluster turn-by-turn was driven, and on an EV6 (fw 260128, ultragain, #4) route, distance / ETA and turn prompts showed
+  on the cluster and Maps-started preconditioning heated the battery (about 5 kW, snowflake on the cluster). NDG sends
+  only the distance, minutes and connector; the car decides whether to warm. Only the manual CAN transmit **test page**
+  still asks for the two opt-ins.
 
 Either way, every frame is logged to the stick, and the transmitter (`CANService`) enforces all of this itself.
 `CANService` is our own program (C source in `tooling/modules/can-tx/`, built here): nothing else in NDG sends CAN.
@@ -100,15 +103,15 @@ The Maps EV model sends the battery size read from the car's own battery-managem
 | `can-rx` | receive-only CAN decoder for the dash pages (Inster decodes) | ✅ drive-confirmed |  | ✅ tested | 🟢 expected | 🟢 expected | receive-only; it detects the CAN family (2D / 3D-Low / 3D-High) itself |
 | `dash` | dash pages: Battery, Speed, ADAS, Climate (Inster decodes; on other cars shown behind an "untested" warning) | ✅ drive-confirmed (Battery, Speed, Climate); ADAS partly decoded |  | ✅ tested | 🟡 untested (opt-in) | 🟡 untested (opt-in) | decoded with the vendor's own decoders for the car's CAN family (2D, 3D-Low, 3D-High); only the Inster's are confirmed on a car, so values may be blank or wrong (display only, nothing is sent). No charge-curve reference for other cars |
 | `n-sound` | N Sound: a virtual engine sound (8 engines) that follows speed, torque, pedal, brake and the regen paddles, through the media audio | 🧪 heard on the car; the "over any source" audio mode is unverified |  | ✅ tested | 🟡 untested (opt-in) | 🟡 untested (opt-in) | follows the Inster's CAN decodes; elsewhere it is likely silent or wrong; demo and test tone work anywhere |
-| `android-auto` | wireless Android Auto via the car's own receiver, display size (DPI), navigation priority (car navigation vs Android Auto), re-arm + restart projection, Android Auto page | ✅ wireless Android Auto works on the car (phone connected ~100 s after start-up; the fast start aims at ~60 s, not yet timed with a phone) |  | ✅ tested | 🟢 expected | 🟢 expected | live patches inside the vendor's Android Auto app (RAM only) check every landmark of the 260128 binaries before patching and refuse on any mismatch (260319: same landmarks; 240710: the start-up landmarks differ, so the native helper refuses) |
+| `android-auto` | wireless Android Auto via the car's own receiver, display size (DPI), navigation priority (car navigation vs Android Auto), re-arm + restart projection, Android Auto page | ✅ wireless Android Auto works on the car (phone connected ~100 s after start-up; the fast start aims at ~60 s, not yet timed with a phone) |  | ✅ tested | 🟢 expected | 🟢 expected | live patches inside the vendor's Android Auto app (RAM only) check every landmark of the 260128 binaries before patching (260319: same landmarks). When the build is not in the table (e.g. 240710, whose start-up landmarks differ), the helper now falls back on its own to a run-time-derived GENERIC path (wireless start only) instead of refusing - automatic, no opt-in; it can only improve the chances of connecting |
 | `ev-model` | EV range + charging model for Google Maps (per-car data in ev-model/cars.json, one variant per battery size; charging curves: Inster 49 / 42 kWh) | ✅ on the Inster the phone is told the car has an EV model (sensor 23 advertised); Maps' arrival battery % confirmed on an Ioniq 5 (fw 240710, cheesedasher) |  | ✅ tested | 🟡 untested (opt-in) | 🟡 untested (opt-in) | battery size from your setting, else the car's own BMS message when we can read it, else its ev-model/cars.json default variant (EV6 LR: 74 kWh, community data), else the Inster's 49 kWh; the size picks the variant. A charging curve is sent only for variants that have one in cars.json (now: the Inster 49 kWh, and 42 kWh as an unverified estimate); elsewhere Maps shows charge time as unknown. Mass and consumption are the Inster's estimates unless cars.json has the car's |
-| `aa-cluster-tbt` | CAN TX: Android Auto turn-by-turn on the cluster + Google Maps -> battery preconditioning | ✅ driven on the Inster: arrows, distances, bar and street names. The first versions were janky (flicker, stray lane strips, the car's own navigation drawing over ours); much steadier now. Lanes, TBT list and arrival icon: confirm on the next drive. 3D-High: driven on an IONIQ 6 (fw 260319, Oldcustard); route / turns shown on an EV6 (fw 260128, ultragain) |  | ✅ tested | 🟡 untested (opt-in) | 🟡 untested (opt-in) | CAN transmit of the cluster / preconditioning frames. Other 2D and 3D-Low cars: the same messages as the Inster (AppNavi uses one set for both), untested. 3D-High (E-GMP): the frames are translated to the IDs and layouts the head unit's own navigation uses there (0x4CC, 0x640, 0x4E8, TP 0x6E7, 0x0C7, 0x4ED) and matched to an IONIQ 6's own navigation frames (route state, lanes, TBT card, destination; Oldcustard), not tried by us. With TRY_UNTESTED=1 alone a 3D-High car gets the Maps preconditioning relay (0x0C7 / 0x4ED heated an EV6's battery, ultragain #4); the cluster turn-by-turn frames also need TRY_3D_CAN=1 (CANService refuses them without it) |
-| `precond` | Battery preconditioning: tells the car a fast charger is ahead (as its own navigation does) and counts down, so the battery warms for fast charging (Inster) | ✅ works on the car (battery armed in ~7 s, heater ~1 min later) |  | ✅ tested | 🟡 untested (opt-in) | 🟡 untested (opt-in) | CAN transmit, the head unit's own navigation preconditioning messages (Inster 0x227/0x558). Other 2D/3D-Low cars: same messages, untested (they may not warm the battery; thresholds and charge curve are the Inster's). 3D-High (E-GMP): translated to 0x0C7/0x4ED as the head unit's own navigation sends them there (and as Fidel10/WiCAN start conditioning on an Ioniq 5); on an EV6 (fw 260128, ultragain #4) it started the 5 kW battery heater and the cluster's conditioning icon; untested on Ioniq 5/6. Needs TRY_UNTESTED=1 only (not TRY_3D_CAN) |
+| `aa-cluster-tbt` | CAN TX: Android Auto turn-by-turn on the cluster + Google Maps -> battery preconditioning | ✅ driven on the Inster: arrows, distances, bar and street names. The first versions were janky (flicker, stray lane strips, the car's own navigation drawing over ours); much steadier now. Lanes, TBT list and arrival icon: confirm on the next drive. 3D-High: driven on an IONIQ 6 (fw 260319, Oldcustard); route / turns shown on an EV6 (fw 260128, ultragain) |  | ✅ tested | 🟡 untested (opt-in) | 🟢 expected | CAN transmit of the cluster / preconditioning frames. Other 2D and 3D-Low cars: the same messages as the Inster (AppNavi uses one set for both), untested, opt-in. 3D-High (E-GMP): on by default - the frames are translated to the IDs and layouts the head unit's own navigation uses there (0x4CC, 0x640, 0x4E8, TP 0x6E7, 0x0C7, 0x4ED), matched to an IONIQ 6's own navigation frames (route state, lanes, TBT card, destination; Oldcustard) and driven on an IONIQ 6 (fw 260319) and an EV6 (fw 260128, ultragain #4). Only the manual CAN transmit test page (can-tx) still asks for TRY_UNTESTED=1 + TRY_3D_CAN=1 |
+| `precond` | Battery preconditioning: tells the car a fast charger is ahead (as its own navigation does) and counts down, so the battery warms for fast charging (Inster) | ✅ works on the car (battery armed in ~7 s, heater ~1 min later) |  | ✅ tested | 🟡 untested (opt-in) | 🟢 expected | CAN transmit, the head unit's own navigation preconditioning messages (Inster 0x227/0x558). Other 2D/3D-Low cars: same messages, untested, opt-in (they may not warm the battery; thresholds and charge curve are the Inster's). 3D-High (E-GMP): on by default - translated to 0x0C7/0x4ED as the head unit's own navigation sends them there (and as Fidel10/WiCAN start conditioning on an Ioniq 5); on an EV6 (fw 260128, ultragain #4) it started the 5 kW battery heater and the cluster's conditioning icon; untested on Ioniq 5/6. NDG sends only the distance, minutes and connector; the car decides whether to warm |
 | `can-tx` | approved CAN transmit (allowlist, interlocks, logging) + CAN TX test page | ✅ hand tests on the car (parked) | 🔧 Debug | ✅ tested | 🟡 untested (opt-in) | 🧪 theory (2 opt-ins) | CAN transmit test page: untested on other 2D/3D-Low cars; on 3D-High the frames are translated (theory; owner-tested on an IONIQ 6 and an EV6) and the parked check is the four wheel speeds (can0 0x0A2, all under 5 km/h); on other 2D/3D-Low cars the parked check reads the Inster's speed/brake messages, so it may refuse |
 | `can-explorer` | CAN Explorer page, recording pause/resume, HU CAN-TX eavesdrop log | ✅ works on the car |  | ✅ tested | 🟢 expected | 🟢 expected | receive-only; the labels are the Inster's best guesses |
 | `power-widget` | live kW graph in the Compass split-screen slot (dev) | 🧪 developer widget | 🔧 Debug | ✅ tested | 🟡 untested (opt-in) | 🔒 locked (3D CAN) | binds the NEW GUI Compass split-screen widget; ECO 3.0 cars have a different widget file |
 | `screen` | screen video + snapshots to the stick | 🧪 VM-tested; on-car pending | 🔧 Debug | ✅ tested | 🟢 expected | 🟢 expected | vendor screenshooter + a weston frame hook; same on every car |
-| `recon` | heavy recon (tap), telemetry check (60 s after plug) + Telemetry page | ✅ works on the car | 🔧 Debug | ✅ tested | 🟢 expected | 🟢 expected | read-only scans of logs and system state |
+| `recon` | heavy recon (tap), telemetry check (on demand) + Telemetry page | ✅ works on the car | 🔧 Debug | ✅ tested | 🟢 expected | 🟢 expected | read-only scans of logs and system state |
 | `syslog` | start-up system log capture for bug reports: vendor app restarts and crashes, dmesg, the car's DLT log, crash files (read-only) | 🧪 new; not yet run on the car |  | ✅ tested | 🟢 expected | 🟢 expected | read-only: /proc, dmesg and the car's own log files; nothing car-specific |
 | `sinon-entry` | hide/show the SINON row in Software Information (persistent, allowed) | 📐 built; persistent change (the original is saved on the stick) |  | ✅ tested | 🟢 expected | 🟢 expected | edits the Software Information screen in every GUI tree; only useful where SINON is installed |
 | `ssh` | home Wi-Fi + SSH (needs ndg-private.conf on the stick) + Wi-Fi/SSH page; Wi-Fi switch (home client <-> projection hotspot, no reboot) and the experimental second link (SSH while Android Auto runs) | ✅ works on the car | 🔧 Debug | ✅ tested | 🟢 expected | 🟢 expected | Wi-Fi client + dropbear; cars without UNECE run the vendor Wi-Fi daemon, which is paused while it runs |
@@ -140,15 +143,15 @@ setting of the car, or is meant for development is off until you switch it on.
 | ↳ EV model for Google Maps (range, arrival battery %) | on | |
 | ↳ Cluster turn-by-turn | on | |
 | ↳↳ Mute the car's own navigation on the cluster while Android Auto guides | on (with turn-by-turn) | |
-| ↳↳ 3D-High: route state, turn cards, destination | on (with turn-by-turn and the 3D-CAN opt-in) | |
+| ↳↳ 3D-High: route state, turn cards, destination | on (with turn-by-turn) | |
 | ↳↳ 3D-High HUD experiments | off | |
-| ↳ Maps → battery preconditioning | on for charging stops ("any destination" on the page) | |
+| ↳ Maps → battery preconditioning | on for charging stops | |
 | ↳ Notice skip, auto-open | off | |
 | ↳ Navigation priority (Android Auto and CarPlay) | factory | Projection settings |
 | **Preconditioning** (manual) | on tap | Preconditioning page |
 | **N Sound** | off (start it on the page) | N Sound page (`NSOUND_AUTO=1` starts it at plug) |
 | **CarPlay** (untested) | off, hidden | needs Untested features |
-| **Untested features** on another car / 3D-High CAN | off | the warning on each page, NDG Settings › Untested features |
+| **Untested features** on another car / the manual 3D-High CAN test page | off | the warning on each page, NDG Settings › Untested features |
 | **Developer tools** | **off (hidden)** | NDG Settings › **Developer tools** (one switch; pages appear at once, plug-time parts from the next plug) |
 | ↳ CAN TX test page, **Telemetry page + scan**, full recon, screen video / snapshots, packet capture, split-screen kW widget, Wi-Fi switching | off | |
 | ↳ **SSH** | off | also needs "Start SSH at plug" and your own `ndg-private.conf` on the stick |
@@ -284,15 +287,16 @@ home screen's own launch arguments (`-pvv:0x55` = Inster), plus the GUI type (`-
 | Inster | AX | NEW GUI | tested |
 | Kona Electric (incl. facelift), Niro EV / 25MY, Soul EV, Ioniq Electric, e-Niro | OS, OSPE, SG2, SG2MY25, SK3, AEPE, DE | NEW GUI | hub, start-up notice and Android Auto expected to work; dashboards, N Sound, the EV model and CAN transmit (same messages as the Inster) untested, opt-in; battery size from the car when readable, no charging curve |
 | Kia Ceed SW (MY20, petrol) | CD (`-pvv:0x0A`) | NEW GUI | **wireless Android Auto works on the car** (gschuurman). Same 260128 head-unit binaries as the Inster (fingerprints match); hub and start-up notice expected to work. Not an EV: use the Ceed-only build (`cd` / NDG Ceed), which leaves out the dashboards, N Sound, the EV model and everything that reads or sends CAN |
-| Ioniq 5, Ioniq 6, EV6 | NE, CE, CV | ECO 3.0 | the hub is injected into the ECO 3.0 Settings grid (reported working on an EV6; if no tile appears, nothing was changed); dashboards from the vendor's 3D-High decoder, untested; CAN transmit = **theory** (translated frames, two opt-ins; owner-tested on an IONIQ 6 and an EV6) |
+| Ioniq 5, Ioniq 6, EV6 | NE, CE, CV | ECO 3.0 | the hub is injected into the ECO 3.0 Settings grid (reported working on an EV6; if no tile appears, nothing was changed); dashboards from the vendor's 3D-High decoder, untested; cluster turn-by-turn and preconditioning **on by default** (translated frames, community-tested on an IONIQ 6 and an EV6) — only the manual CAN transmit test page still needs the two opt-ins |
 
 What fails safely: anything receive-only (wrong or blank values), the hub tile (no tile), the in-process patches (they
 refuse on any byte mismatch). CAN transmit is checked inside the transmitter (`CANService`), not only in the UI:
 
 - Inster: car type AX on the 2D family.
 - Other 2D / 3D-Low cars: the owner's `TRY_UNTESTED=1`.
-- 3D-High cars: `TRY_UNTESTED=1` **and** `TRY_3D_CAN=1`; battery preconditioning alone needs only `TRY_UNTESTED=1`
-  (the translated frames heated an EV6's battery).
+- 3D-High (E-GMP) cars: the automatic cluster turn-by-turn and preconditioning run with nothing switched on (the
+  translated frames were community-tested on an IONIQ 6 and an EV6). Only the manual CAN transmit test page still needs
+  both opt-ins (`TRY_UNTESTED=1` **and** `TRY_3D_CAN=1`).
 
 Same allow-list, payload rules, rate limits and logging in every case.
 

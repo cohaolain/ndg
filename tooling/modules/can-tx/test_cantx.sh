@@ -295,8 +295,12 @@ echo '{}' > "$OV"; kill $FP 2>/dev/null; wait $FP 2>/dev/null
 rec "$NAV" '{}'; python3 -I -c "import json,sys;p=sys.argv[1];j=json.load(open(p));j['M']-=5000;open(p,'w').write(json.dumps(j,separators=(',',':'))+'\n')" "$NAV"
 rc=$(fol moving nav-follow --for 1); [ "$(nfr)" = 0 ] && grep -q 'nav record STALE' "$T/out" && ok "record 5 s old (shim dead / AppProjection hung) -> STALE, nothing sent" || ko "stale $(cat "$T/out")"
 rec "$NAV" '{"end":8}'; rc=$(fol moving nav-follow --for 1); [ "$(nfr)" = 0 ] && grep -q 'MISSING/INCOMPLETE' "$T/out" && ok "torn record (seq != end) -> ignored, nothing sent" || ko "torn $(cat "$T/out")"
-rec "$NAV" '{}'; mk not2dm "setrow(1,'4F1','27140800F1000000'); j['CARFAM']='3DH'"
-rc=$(fol not2dm nav-follow --for 1); [ "$(nfr)" = 0 ] && grep -q 'car NOT an Inster' "$T/out" && ok "car not 2D -> nothing sent" || ko "not2d $(cat "$T/out")"
+# 3D-High (E-GMP): the automatic follower now translates and sends WITHOUT the opt-ins (un-gated 2026-12-24;
+# the manual CAN test page still needs TRY_UNTESTED + TRY_3D_CAN). moving_i5 = the moving capture on a 3DH car.
+echo '{}' > "$OV"; FP=$(feed "$NAV" "$OV")
+printf 'AA_CLUSTER_TBT=1\n' > "$ST"; rc=$(fol moving_i5 nav-follow --for 3)
+kill $FP 2>/dev/null; wait $FP 2>/dev/null
+grep -q 'DRYRUN.*ay=\[04 CC 08' "$T/out" && ! grep -qi 'needs.*TRY_3D_CAN' "$T/out" && ok "3D-High follower, no opt-ins -> translated cluster 0x4CC sent (un-gated for E-GMP)" || ko "3dh follower ungated $(grep -iE 'cc 08|3d|refus' "$T/out" | head -3)"
 rm -f "$NAV"; rc=$(fol moving nav-follow --for 1); [ "$(nfr)" = 0 ] && ok "no record at all (shim not loaded) -> nothing sent" || ko "no record $(cat "$T/out")"
 # stop paths: guidance shown, then (a) record goes stale mid-run, (b) active -> 0, (c) SIGTERM
 echo '{}' > "$OV"; FP=$(feed "$NAV" "$OV"); sleep 0.5
@@ -358,10 +362,11 @@ k,m=42,25; d=[0xFF,0,0,0,0,k>>3,((k&7)<<5)|((m>>5)&0x1F),(m&0x1F)<<3]; print(' '
 grep -q "ay=\[05 58 08 $(cat "$T/e")\]" "$T/out" && [ "$(grep -c "ay=\[05 58 08 $(cat "$T/e")\]" "$T/out")" = 2 ] && ok "0x558 42 km / 25 min every 5.1 s (2 in 7 s) [$(cat "$T/e")]" || ko "0x558 $(grep 05\ 58 "$T/out")"
 grep -q 'ay=\[02 27 08 FF 00 00 00 00 00 00 00\]' "$T/out" && grep -q 'ay=\[05 58 08 FF 00 00 00 00 FF FF F8\]' "$T/out" && grep -q 'precond-relay CANCEL.*time limit' "$T/out" && ok "end of run -> vendor CANCEL 0x227 0/0 + 0x558 invalid" || ko "end cancel $(tail -4 "$T/out")"
 [ -z "$(grep -o 'SetCANMicomRecv ay=\[.. ..' "$T/out" | grep -v 'ay=\[02 27$\|ay=\[05 58$')" ] && [ "$(grep -c SetCANTPMicomRecv "$T/out")" = 0 ] && ok "TBT off -> ONLY 0x227/0x558 appear" || ko "foreign $(grep -o 'Recv ay=\[.. ..' "$T/out" | sort -u | tr '\n' ' ')"
+# 3D-High (E-GMP): the preconditioning relay is un-gated too (no opt-ins): 0x227/0x558 translate to 0x0C7/0x4ED
+printf 'AA_PRECOND=1\n' > "$ST"; rc=$(fol moving_i5 nav-follow --for 3)
+grep -q 'DRYRUN.*ay=\[00 C7 08' "$T/out" && ok "3D-High relay, no opt-ins -> translated preconditioning 0x0C7 sent (un-gated for E-GMP)" || ko "3dh relay ungated $(grep -iE 'c7 08|precond|refus' "$T/out" | head -3)"
 echo '{"dest_m":12000,"eta_s":900,"dest_name":"Tesco Westville"}' > "$OV"; sleep 0.5; rc=$(fol moving nav-follow --for 2)
 [ "$(nfr)" = 0 ] && grep -q "(not a charger)" "$T/out" && ok "AA_PRECOND=1, destination 'Tesco Westville' -> not a charger, nothing sent" || ko "non-charger $(cat "$T/out")"
-printf 'AA_PRECOND=2\nAA_PRECOND_CONN=2\n' > "$ST"; rc=$(fol moving nav-follow --for 2)
-grep -q 'ay=\[02 27 08 FF 00 00 02 40 00 00 00\]' "$T/out" && ok "AA_PRECOND=2 (any destination) + AA_PRECOND_CONN=2 -> status 2 conn 2 for 'Tesco Westville'" || ko "mode 2 $(grep -E 'precond' "$T/out" | head -3)"
 echo '{"dest_m":-1,"eta_s":-1,"dest_name":""}' > "$OV"; sleep 0.5; rc=$(fol moving nav-follow --for 2)
 [ "$(nfr)" = 0 ] && grep -q 'destination UNKNOWN' "$T/out" && ok "no destination distance/ETA from the phone -> nothing sent (no invented values)" || ko "no dest $(cat "$T/out")"
 # stop paths: setting off -> immediate cancel; guidance ends -> cancel after the 10 s grace; SIGTERM -> cancel
@@ -410,17 +415,9 @@ k,m=48,45; d=[0xFF,0,0,0,0,k>>3,((k&7)<<5)|((m>>5)&0x1F),(m&0x1F)<<3]; print(' '
 grep -q 'ay=\[02 27 08 FF 00 00 02 60 00 00 00\]' "$T/out" && grep -q "ay=\[05 58 08 $(cat "$T/e")\]" "$T/out" && grep -q "the phone's charging-station field (180 kW)" "$T/out" && ok "AA field 2: DC 180 kW stop -> connector 3, 0x558 to that stop (48 km / 45 min)" || ko "field2 DC $(grep -E 'precond|05 58' "$T/out" | head -4)"
 pc1 '{"dests":"Tesco Town","ndest":1,"dchg":"7/34999/-1","dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
 [ "$(pcs)" = 0 ] && ok "AA field 2 on a keyword-less destination wins over the fallback rules (7 kW -> no arm)" || ko "field2 only $(grep precond "$T/out" | head -2)"
-# charger power: shown on the 0x558 line for the pages; "any destination" does not warm for a charger under 50 kW either
+# charger power: shown on the 0x558 line for the pages (a charger under 50 kW is never warmed for)
 pc1 '{"dests":"IONITY Testvale","ndest":1,"dchg":"180/33744/-1","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale"}'
 grep -q "precond-relay 0x558 48 km 45 min (phone), charger 180 kW" "$T/out" && ok "0x558 line carries the charger's power (180 kW) for the hub pages" || ko "power line $(grep -E 'precond' "$T/out" | head -3)"
-cp "$ST" "$T/st.keep"; printf 'AA_PRECOND=2\n' > "$ST"
-pc1 '{"dests":"Tesco Town","ndest":1,"dchg":"22/34999/-1","dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
-[ "$(pcs)" = 0 ] && grep -q '22 kW, under 50 kW' "$T/out" && ok "AA_PRECOND=2: a 22 kW charger destination -> not armed (under 50 kW)" || ko "mode2 slow $(grep precond "$T/out" | head -3)"
-pc1 '{"dests":"IONITY Testvale","ndest":1,"dchg":"50/33744/-1","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale"}'
-grep -q 'ay=\[02 27 08 FF 00 00 02 40 00 00 00\]' "$T/out" && ok "AA_PRECOND=2: a 50 kW charger destination -> armed, connector 2" || ko "mode2 50 $(grep precond "$T/out" | head -3)"
-pc1 '{"dests":"Tesco Town","ndest":1,"dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
-[ "$(pcs)" -ge 1 ] && ok "AA_PRECOND=2: a destination without charger data -> still armed (any destination)" || ko "mode2 plain $(grep precond "$T/out" | head -3)"
-cp "$T/st.keep" "$ST"
 # cancel order (vendor, hu_can_tx): 0x558 invalid FIRST, then 0x227 0/0 ~160 ms later
 pc1 "$CHG" 3
 python3 -I - "$T/out" <<'PYEOF' && ok "cancel order like AppNavi: 0x558 invalid first, 0x227 0/0 >= 150 ms later" || ko "cancel order $(grep -E 'CANCEL|invalid' "$T/out")"
@@ -609,8 +606,11 @@ NDG_HUDIR=$T/huP pt moving env NDG_PTSECS=6 "$S" --dry-run precond-timer x > "$T
 sleep 2; echo "ff 00 00 01 00 00 00 00 :1.999" > "$T/huP/.ndg_hu_27"; wait $PO; kill $TPO 2>/dev/null; wait $TPO 2>/dev/null
 grep -q "precond-timer: another app's route state 0x227 .*(status 1) contradicts our request" "$T/ptO" && [ "$(grep -c 'DRYRUN.*precond-timer 0x227 status 2' "$T/ptO")" = 2 ] \
   && ok "timer: another app's 0x227 status 1 mid-countdown -> our 0x227 re-sent once" || ko "timer re-assert $(grep -c 'DRYRUN.*0x227 status 2' "$T/ptO") $(grep -i 'contradict' "$T/ptO" | head -2)"
-echo "3 15 15 tokC" > "$PT"; rc=$(pt not2d "$S" --dry-run precond-timer x > "$T/pt2" 2>&1; echo $?)
-[ "$rc" = 4 ] && ! grep -q DRYRUN "$T/pt2" && grep -q 'TIMER interlock: not CARFAM 2D' "$T/pt2" && ok "not an Inster (not 2D) -> refused, nothing sent (rc 4)" || ko "not2d rc=$rc $(cat "$T/pt2")"
+# a 3D-High (E-GMP) car: the manual preconditioning timer is un-gated like the Maps relay (no opt-ins) - the timer only
+# sends the distance / minutes / connector; the car decides whether to warm. 0x227/0x558 translate to 0x0C7/0x4ED.
+echo "3 15 15 tokC" > "$PT"; rc=$(NDG_PTSECS=3 pt not2d "$S" --dry-run precond-timer x > "$T/pt2" 2>&1; echo $?)
+grep -q 'DRYRUN would send SetCANMicomRecv ay=\[00 C7 08 FF 00 00 40 03 00 00 00\]' "$T/pt2" && grep -q 'ay=\[04 ED 08' "$T/pt2" && grep -q 'ay=\[00 C7 08 FF 00 00 00 00 00 00 00\]' "$T/pt2" && [ "$rc" = 0 ] \
+  && ok "3D-High car, no opt-ins -> preconditioning timer un-gated: 0x0C7 40 03 START + 0x4ED km/min, cancel 0x0C7 00 00" || ko "not2d 3dh rc=$rc $(grep -E 'DRYRUN|REFUSED' "$T/pt2" | head -5)"
 echo "3 15 15 tokK" > "$PT"; rc=$(pt kona2d "$S" --dry-run precond-timer x > "$T/pt2k" 2>&1; echo $?)
 [ "$rc" = 4 ] && ! grep -q DRYRUN "$T/pt2k" && grep -q 'not an Inster (CARCODE != AX)' "$T/pt2k" && ok "2D car that is not an Inster (Kona) -> preconditioning refused, nothing sent (rc 4)" || ko "kona2d pt rc=$rc $(cat "$T/pt2k")"
 echo "3 15 15 tok3" > "$PT"; rc=$(NDG_SETTINGS=$T/3d.conf NDG_PTSECS=3 pt moving_i5 "$S" --dry-run precond-timer x > "$T/pt3d" 2>&1; echo $?)

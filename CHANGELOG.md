@@ -14,14 +14,17 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   (6.2) — which unlocks parked video when your phone allows it. Confirmed on the Inster.
 - **Wi-Fi / SSH** joins networks without a fixed address on cars whose busybox has no DHCP client (**cheesedasher**)
 - **E-GMP:** wheel speeds from 0x0A2, so N Sound and the Speed page follow the car without lag (**cheesedasher**)
-- **E-GMP preconditioning** (Maps and the manual button) now only needs "Untested features"; it heated an EV6's battery
-  (**ultragain**)
+- **E-GMP (IONIQ 5/6, EV6) cluster turn-by-turn and preconditioning are now on by default** — no "Untested features"
+  needed. These were reverse engineered and community-tested on an IONIQ 6 (**Oldcustard**) and an EV6 (**ultragain**,
+  whose battery the preconditioning heated); NDG only sends the distance, minutes and connector, and the car decides
+  whether to warm. The manual CAN test page still asks for the developer opt-ins.
 - **Maps preconditioning** shows the charger's power and never warms for a charger under 50 kW
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
 - **Less tied to one firmware build.** The Bluetooth bridge now finds what it needs by symbol instead of fixed addresses
   (one build covers 260128 / 260319 / 260820), and the new **260820** image — shared by the Inster, Ioniq 5, Sportage and
-  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). There are also opt-in paths
-  that derive everything at run time for firmware with no entry at all (off by default, proven on one car so far).
+  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). And when a build isn't in the
+  table at all, the Android Auto helper and the cluster muting now fall back on their own to a path that derives what they
+  need at run time — automatic, no switch; it can only improve the chances of connecting, never make them worse.
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
@@ -84,9 +87,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   buffer limits raised to match, and the Wi-Fi chip's channel-interference hopping off (the hotspot's channel is fixed).
   From addioCable.
 - **Charger power on the Android Auto and Preconditioning pages**: when Google Maps marks a stop as a charging station
-  the pages show its power (for example "180 kW · 48 km · 45 min away"). A charger under 50 kW is never warmed for, now
-  also with "Any destination"; the pages say "under 50 kW: not warmed". A destination without charger data is still
-  warmed for with "Any destination".
+  the pages show its power (for example "180 kW · 48 km · 45 min away"). A charger under 50 kW is never warmed for; the
+  pages say "under 50 kW: not warmed".
 - **Wireless Android Auto link fixes** (untested, off by default: needs "Untested features"; `AA_LINK_FIX=0` keeps them
   off). From addioCable, which found these on the same factory library; not seen on our car yet. The ping check uses
   the monotonic clock (a head-unit time correction of more than 3 s no longer ends a healthy session), its timeout is
@@ -144,13 +146,15 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
     skipped, and a new route leaves no steps of the old one behind. An iPhone set to miles is passed on as miles and
     yards, and the distance no longer drops out on updates that carry only metres.
   - Apple Maps EV routing: the charging model's energy scale always matches the battery size sent with it.
-- **Android Auto start on firmware the table does not know** (with "Untested features"): the native helper finds what the
-  wireless start needs at run time (the controller from its type information, the start slot by name, the structure
-  layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The
-  first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth bridge is tried on an unlisted
-  `vbtd-51` too (same switch): it finds what it needs by symbol name, byte-checks the receive handler and stops unless
-  that validates. It does not check the layout of vbtd's connection table, which is the same on the three builds
-  compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply not link (untested).
+- **Android Auto start on firmware the table does not know** (automatic, no switch): when the native helper does not
+  recognise the `AppProjection` build, it now falls back on its own — it finds what the wireless start needs at run time
+  (the controller from its type information, the start slot by name, the structure layout checked against the head-unit
+  library's own symbols) and refuses by itself if anything does not match. This only helps: a build in the table is driven
+  exactly as before. The first-use notice, auto-open and navigation priority still need a known firmware. The Bluetooth
+  bridge is tried on an unlisted `vbtd-51` behind "Untested features": it finds what it needs by symbol name, byte-checks
+  the receive handler and stops unless that validates. It does not check the layout of vbtd's connection table, which is
+  the same on the three builds compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply
+  not link (untested).
   This is what lets firmware 240710 attempt a wireless start. When a start is refused only because of files this
   switch covers, the Android Auto / CarPlay status now says to switch on "Untested features" instead of a bare
   "firmware differs".
@@ -225,17 +229,19 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **A new firmware now says so clearly.** When a build's `libreceiver-lib` / `liblinux-head-unit` is not one of the
   validated set, the Android Auto EV model and cluster turn-by-turn already refuse to touch it — the hub now says this is
   a *new firmware build* and shows its hash to report, instead of a bare "differs" line.
-- **Developer: force the Android Auto native helper's generic mode** (`AA_NATIVE_GENERIC=1`, untested, needs
-  `TRY_UNTESTED=1`). The helper normally patches `AppProjection` from a per-build address table; its fallback "generic"
-  mode instead derives what it needs from the app's own C++ type information at run time, for firmware it has never seen.
-  This switch makes it take the generic path on a recognised build too, to prove that path on a known car (wireless start
-  only; `native.log` shows "GENERIC mode"). Off by default.
-- **Developer: a firmware-agnostic path for navigation mute** (`NAVI_MUTE_GENERIC=1`, untested, needs `TRY_UNTESTED=1`).
-  navi_mute normally finds the car's navigation D-Bus call through a per-firmware address table (one entry per build).
-  The new A/B path instead finds the Qt D-Bus `call` GOT slot from its resolved address and hooks it, then drops frames
-  purely by method name + CAN ID + the "phone is guiding" gate — no call sites, PLT, offsets or build-id — so it works on
-  an AppNavi build that has no table entry. The pinned table stays the default and the fallback. `navi_mute.log` shows
-  "GENERIC". Off by default.
+- **The Android Auto native helper's generic mode is now an automatic fallback.** The helper normally patches
+  `AppProjection` from a per-build address table; when the build is not in the table, it now derives what it needs from
+  the app's own C++ type information at run time (wireless start only; `native.log` shows "GENERIC mode") instead of
+  giving up. No switch — a recognised build is still driven from the table exactly as before, so this can only improve
+  the chances of connecting. `AA_NATIVE_GENERIC=1` is now a developer knob that forces the generic path on a recognised
+  build too, to exercise it on a known car.
+- **navi_mute's firmware-agnostic path is now an automatic fallback too.** navi_mute normally finds the car's navigation
+  D-Bus call through a per-firmware address table (one entry per build). When the AppNavi build has no table entry, it now
+  falls back to an A/B path that finds the Qt D-Bus `call` GOT slot from its resolved address and hooks it, then drops
+  frames purely by method name + CAN ID + the "phone is guiding" gate — no call sites, PLT, offsets or build-id. It drops
+  strictly fewer frames than the table path, so it only helps; the pinned table stays the default on a recognised build.
+  `navi_mute.log` shows "GENERIC". `NAVI_MUTE_GENERIC=1` is now a developer knob that forces the A/B path on a recognised
+  build too.
 - **usb2root: the NDG tile appears without a manual restart** (**thewillwilson**, PR #10; Ioniq 5 / 6, EV6): if Settings
   was opened before NDG started, the launcher reloads the home screen once per boot, only while parked. ERIS is the
   preferred launcher for these cars and needs no reload.
@@ -248,9 +254,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Cluster turn-by-turn: "continue onto <road>" steps show the straight-on arrow**, as Maps draws them. They showed "route
   active, no turn" (670 m of it on one drive, with Maps showing the arrow and lanes).
 - **CarPlay:** the car opens CarPlay on the phone 1 s after its Bluetooth connects (was 3 s), as addioCable does.
-- **3D-High preconditioning** (Maps relay and the Preconditioning page) runs with TRY_UNTESTED=1 alone: the translated
-  0x0C7 / 0x4ED started an EV6's battery heater (ultragain, #4). Cluster turn-by-turn and the CAN TX hand tests on 3D-High
-  still also need TRY_3D_CAN=1.
+- **3D-High (E-GMP) cluster turn-by-turn and preconditioning run by default — no opt-ins.** The automatic follower, the
+  Maps preconditioning relay and the manual Preconditioning timer now translate to the frames AppNavi sends (cluster
+  0x4CC etc., preconditioning 0x0C7 / 0x4ED) on an IONIQ 5/6 or EV6 with nothing switched on; NDG only sends the
+  distance, minutes and connector and the car decides whether to warm (the translated 0x0C7 / 0x4ED started an EV6's
+  battery heater, ultragain, #4; cluster frames matched to an IONIQ 6, Oldcustard). Only the manual CAN TX test page
+  still asks for the developer opt-ins (`TRY_UNTESTED=1` + `TRY_3D_CAN=1`).
 - **Wireless Android Auto: a session that drops mid-drive now leaves its evidence in the log.** While the phone is
   connected NDG used to stop copying the helper's logs 20 s after the first connect, so a report of "it cuts out every
   minute or so" could not say why. Each loss is now written to the module's `log.txt` (the helper's and the Bluetooth

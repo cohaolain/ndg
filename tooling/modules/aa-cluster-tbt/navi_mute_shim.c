@@ -143,18 +143,20 @@ typedef void *(*callp_t)(void *ret, void *self, const void *m, const void *a1, c
 typedef void (*ctor_t)(void *msg);
 static uintptr_t A; static int g_valid; static volatile int g_armed;
 static call_t o_call; static callp_t o_callp; static ctor_t p_msg_ctor; static uintptr_t g_real_call;
-/* A/B GENERIC mode (NAVI_MUTE_GENERIC=1, needs TRY_UNTESTED=1): no per-build table. The GOT slot(s) holding
-   QDBusAbstractInterface::call are found from their resolved address, hooked, and the hook filters purely by
-   method name + CAN ID + the showing gate (offset-, call-site- and build-id-free). The pinned table stays the
-   default and the fallback. */
+/* A/B GENERIC mode: no per-build table. The GOT slot(s) holding QDBusAbstractInterface::call are found from their
+   resolved address, hooked, and the hook filters purely by method name + CAN ID + the showing gate (offset-,
+   call-site- and build-id-free). The pinned table stays the default on a recognised build; generic is the
+   automatic fallback when the AppNavi build is not in the table (it only improves the chances of success - it
+   drops strictly fewer frames than the table path, by method name + CAN ID alone). NAVI_MUTE_GENERIC=1 forces
+   generic even on a recognised build (developer knob, to exercise the path on a known car). */
 static int g_generic;
 #define NG 2
 static struct { uintptr_t slot, real, hook; int plain, on; } G[NG]; static int g_ngen;
-static int generic_mode(void){
+static int generic_mode(void){   /* explicit force only; the unrecognised-build fallback is automatic (see validate) */
   const char *e=getenv("NAVI_MUTE_GENERIC"); if (e) return e[0]=='1';
-  int gen=0, unt=0; FILE *f=fopen("/tmp/.ndg_settings.conf","r"); char ln[128];
-  if (f){ while (fgets(ln,sizeof ln,f)){ if (!strncmp(ln,"NAVI_MUTE_GENERIC=1",19)) gen=1; if (!strncmp(ln,"TRY_UNTESTED=1",14)) unt=1; } fclose(f); }
-  return gen && unt; }
+  int gen=0; FILE *f=fopen("/tmp/.ndg_settings.conf","r"); char ln[128];
+  if (f){ while (fgets(ln,sizeof ln,f)){ if (!strncmp(ln,"NAVI_MUTE_GENERIC=1",19)) gen=1; } fclose(f); }
+  return gen; }
 static const char *P_FLAG = "/tmp/.ndg_navi_mute";
 static long g_arm_wall;                            /* flag mtimes before this never count */
 static volatile int g_mute; static volatile long g_chk;
@@ -283,8 +285,8 @@ static int validate_generic(void){
   o_call=(call_t)rc; o_callp=(callp_t)rp; g_generic=1;
   lg("GENERIC landmarks VALIDATED: AppNavi base=%#lx, %d call-overload GOT slot(s); method-name + CAN-ID filter, no per-build offsets",(unsigned long)A,g_ngen);
   return 0; }
-static int validate(void){
-  if (generic_mode()) return validate_generic();
+/* pinned-table validation; -100 = AppNavi build not recognised (caller falls back to generic), other <0 = hard fail */
+static int validate_pinned(void){
   char exe[256]=""; ssize_t n=readlink("/proc/self/exe",exe,sizeof exe-1); if (n>0) exe[n]=0;
   const char *b=strrchr(exe,'/'); b=b?b+1:exe;
   if (strcmp(b,"AppNavi")){ lg("LANDMARK FAIL: this process is %s, not AppNavi",exe); return -1; }
@@ -296,7 +298,7 @@ static int validate(void){
     if ((uintptr_t)dlsym(h,S_SETTP)!=A+A_SETTP){ lg("LANDMARK FAIL: SetCANTPSENDMsg not at base+%#lx",A_SETTP); ok=0; } }
   else {   /* no full-table match: try the landmark-keyed entries (got 0; build-id equal, or zero = landmarks alone), derive got / plt / symbol offsets */
     A=g_base; uintptr_t sc=(uintptr_t)dlsym(h,S_SETCAN), st=(uintptr_t)dlsym(h,S_SETTP);
-    if (!A || !sc || !st){ lg("LANDMARK FAIL: AppNavi build-id unknown and SetCANMicomRecv / SetCANTPSENDMsg not found - nothing hooked"); return -1; }
+    if (!A || !sc || !st){ lg("AppNavi build-id unknown and SetCANMicomRecv / SetCANTPSENDMsg not found by the table path"); return -100; }
     for (int f=0;f<NFW && !F;f++){ const fw_t *e=&FW[f]; static const unsigned char z[20]; if (e->got) continue;
       if (memcmp(e->build_id,z,20) && (!g_have_bid || memcmp(e->build_id,g_bid,20))){ lg("  %s: build-id differs - skipped",e->name); continue; }
       uintptr_t t1,t2; unsigned long s1=e->site_can, s2=e->site_tp;
@@ -310,7 +312,7 @@ static int validate(void){
       if (!((c1 && p2) || (p1 && c2))){ lg("  %s: call sites are not inside SetCANMicomRecv (base+%#lx) / SetCANTPSENDMsg (base+%#lx)",e->name,oc,ot); continue; }
       F=e; g_plt=plt; g_got=got; g_setcan=oc; g_settp=ot;
       lg("  %s: landmark-keyed: sites %#lx %#lx -> PLT %#lx -> GOT %#lx; SetCANMicomRecv base+%#lx SetCANTPSENDMsg base+%#lx",e->name,s1,s2,plt,got,oc,ot); }
-    if (!F){ lg("LANDMARK FAIL: AppNavi build-id %02x%02x%02x%02x.. is not 260319's f872477e.., 260127's 1e0ebcda.. nor 240710's a0b7a1dc.., and no landmark-keyed entry matched - nothing hooked",g_bid[0],g_bid[1],g_bid[2],g_bid[3]); return -1; } }
+    if (!F){ lg("AppNavi build-id %02x%02x%02x%02x.. is not 260319's f872477e.., 260127's 1e0ebcda.. nor 240710's a0b7a1dc.., and no landmark-keyed entry matched by the table path",g_bid[0],g_bid[1],g_bid[2],g_bid[3]); return -100; } }
   uintptr_t t;
   if (!rel_target(A+A_SITE_CAN,0xe8,1,&t) || t!=A+A_PLT_CALL){ lg("LANDMARK FAIL: SetCANMicomRecv call site"); ok=0; }
   if (!rel_target(A+A_SITE_TP,0xe8,1,&t) || t!=A+A_PLT_CALL){ lg("LANDMARK FAIL: SetCANTPSENDMsg call site"); ok=0; }
@@ -326,6 +328,11 @@ static int validate(void){
   lg("landmarks VALIDATED: AppNavi %s base=%#lx, GOT %#lx -> QDBusAbstractInterface::call (%s overload) %#lx",
      F->name,(unsigned long)A,(unsigned long)(A+A_GOT_CALL),F->plain?"plain":"CallMode",(unsigned long)g_real_call);
   return 0; }
+static int validate(void){
+  if (generic_mode()){ lg("NAVI_MUTE_GENERIC=1: forcing the firmware-agnostic A/B path (table ignored)"); return validate_generic(); }
+  int r=validate_pinned();
+  if (r==-100){ lg("AppNavi build not in the table -> firmware-agnostic A/B fallback (method name + CAN ID, no per-build offsets)"); return validate_generic(); }
+  return r; }
 
 /* ---------------------------------------------------------------- slot patching (as aa_nav_shim.c) */
 static int page_prot(uintptr_t a){

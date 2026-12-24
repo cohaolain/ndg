@@ -3,7 +3,8 @@
 # overload, as on firmware 240710): a fake libQt5DBus.so.5 + a fake PIE "AppNavi" whose SetCANMicomRecv / SetCANTPSENDMsg call
 # the plain overload through a real PLT / GOT. The shim is built with the fake's two call sites. Expect: landmarks found from the
 # sites alone, armed, a muted 3D-High frame (0x4CC) dropped while the flag is fresh, an unmuted one (0x123) and everything with a
-# stale flag passed; and a wrong site table = nothing hooked, no crash. Host gcc (x86-64); not a car build.
+# stale flag passed; and a build the table path cannot key (wrong / outside sites, other build-id) falls back to the
+# firmware-agnostic A/B path, no crash. Host gcc (x86-64); not a car build.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 CF="-O1 -fcf-protection=none -fno-stack-protector"
@@ -78,10 +79,15 @@ grep -q "landmark-keyed" "$T/nm.log" && grep -q "VALIDATED.*plain overload" "$T/
 [ "$R" = "4cc=0 123=1 tp=1" ] && ok "flag fresh: 0x4CC dropped, 0x123 and the TP method passed ($R)" || bad "flag fresh: got '$R'"
 rm -f "$T/flag"; R=$(run "$1" "$2" stale)
 [ "$R" = "4cc=1 123=1 tp=1" ] && ok "no flag: everything passed ($R)" || bad "no flag: got '$R'"
+# A build the table path cannot key (wrong / outside sites, or a different build-id) is no longer a dead end:
+# navi_mute falls back to the firmware-agnostic A/B path, which resolves QDBusAbstractInterface::call itself and
+# drops 0x4CC by method name + CAN ID (strictly fewer frames than the table path - it only helps). 0x123 (not a
+# muted ID in a SetCANMicomRecv here) and the raw TP method still pass.
+fb(){ grep -q "firmware-agnostic A/B fallback" "$T/nm.log" && grep -q "GENERIC landmarks VALIDATED" "$T/nm.log"; }
 rm -f "$T/flag"; R=$(run "$(printf '0x%x' $(( $1 + 1 )))" "$2" fresh)
-grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "a wrong site: nothing hooked, no crash, all passed" || { bad "wrong site: '$R'"; cat "$T/nm.log"; }
+fb && [ "$R" = "4cc=0 123=1 tp=1" ] && ok "a wrong site: table path cannot key it -> generic fallback drops 0x4CC, no crash" || { bad "wrong site: '$R'"; cat "$T/nm.log"; }
 rm -f "$T/flag"; R=$(run 0x7fffffff0 "$2" fresh)
-grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "a site outside the image: refused before reading it, no crash" || { bad "outside: '$R'"; cat "$T/nm.log"; }
+fb && [ "$R" = "4cc=0 123=1 tp=1" ] && ok "a site outside the image: table path refuses it before reading -> generic fallback, no crash" || { bad "outside: '$R'"; cat "$T/nm.log"; }
 rm -f "$T/flag"; R=$(BID=a0b7a1dc77a3f7cb613bc9cb2bfa388445f49d32 run "$1" "$2" fresh)
-grep -q "build-id differs - skipped" "$T/nm.log" && grep -q "NOTHING hooked" "$T/nm.log" && [ "$R" = "4cc=1 123=1 tp=1" ] && ok "right sites, other build-id: nothing hooked, all passed" || { bad "other build-id: '$R'"; cat "$T/nm.log"; }
+grep -q "build-id differs - skipped" "$T/nm.log" && fb && [ "$R" = "4cc=0 123=1 tp=1" ] && ok "right sites, other build-id: table entry skipped -> generic fallback drops 0x4CC" || { bad "other build-id: '$R'"; cat "$T/nm.log"; }
 echo "== $PASS passed, $FAIL failed =="; [ "$FAIL" = 0 ]

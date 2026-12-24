@@ -161,8 +161,8 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   #      together; manual overrides Maps; when manual ends, Maps takes preconditioning back without a cancel)
   cp "$HERE"/../precond/*.sh "$U/modules/precond/"; mkdir -p "$T/pcstg"; export NDG_PC_STAGE_TEST=$T/pcstg
   PCAN='^02 27 08 FF 00 00 00 00 00 00 00'        # the vendor cancel (0x227 status 0 / connector 0)
-  echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz"}' > "$T/ov"
-  printf 'AA_CLUSTER_TBT=1\nAA_PRECOND=2\nPRECOND_MIN=1\nPRECOND_KM=5\nPRECOND_CONN=3\n' > /tmp/.ndg_settings.conf
+  echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","dests":"IONITY Testplatz","ndest":1,"dchg":"180/30000/-1"}' > "$T/ov"
+  printf 'AA_CLUSTER_TBT=1\nAA_PRECOND=1\nPRECOND_MIN=1\nPRECOND_KM=5\nPRECOND_CONN=3\n' > /tmp/.ndg_settings.conf
   : > "$T/calls.txt"; sh "$U/modules/aa-cluster-tbt/follow.sh" start > "$T/q58" 2>&1; sleep 3; FL=$(cat /tmp/.ndg_cantx.logpath)
   grep -q '^01 15 ' "$T/calls.txt" && grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q '^05 58 ' "$T/calls.txt" \
     && ok "follower: cluster guidance (0x115) AND Maps preconditioning (0x227 ultra + 0x558) from one process" || ko "relay+nav $(cat "$T/calls.txt")"
@@ -170,7 +170,7 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   grep -q 'on: 5 km / 1 min' /tmp/.ndg_ptimer_status && grep -q 'manual preconditioning timer is running - it overrides Maps; relay paused (no cancel' "$FL" \
     && grep -q 'precond-timer 0x227 status 2 conn 3' "$PL" && ! grep -q "$PCAN" "$T/calls.txt" \
     && ok "manual START while Maps relays: NOT busy, relay stands down without a cancel, the timer's own 0x227 goes out" || ko "manual start $(cat /tmp/.ndg_ptimer_status) $(cat "$T/q45") $(grep -c . "$T/calls.txt")"
-  n1=$(grep -c '^01 15 ' "$T/calls.txt"); echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","distance_m":150}' > "$T/ov"; sleep 1.5
+  n1=$(grep -c '^01 15 ' "$T/calls.txt"); echo '{"dest_m":12000,"eta_s":900,"dest_name":"IONITY Testplatz","dests":"IONITY Testplatz","ndest":1,"dchg":"180/30000/-1","distance_m":150}' > "$T/ov"; sleep 1.5
   [ "$(grep -c '^01 15 ' "$T/calls.txt")" -gt "$n1" ] && ok "turn-by-turn keeps updating the cluster while the manual timer runs" || ko "nav during timer $(cat "$T/calls.txt")"
   sleep 4; grep -q 'precond-relay 0x558' "$FL" && [ -z "$(sed -n '/manual preconditioning timer is running/,$p' "$FL" | grep 'SENT id=0x558.*precond-relay')" ] \
     && ok "while manual runs, every 0x558 is the timer's (no relay 0x558: one precond sender at a time)" || ko "relay 0x558 during timer"
@@ -178,13 +178,13 @@ open('/tmp/.ndg_aa_nav.json.tmp','w').write(json.dumps(r,ensure_ascii=False,sepa
   grep -q 'handed back to the Maps relay' "$PL" && grep -q 'HANDOFF from the manual timer' "$FL" && ! grep -q "$PCAN" "$T/calls.txt" \
     && grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q 'Maps preconditioning (Android Auto) carries on' /tmp/.ndg_ptimer_status \
     && ok "manual STOP while Maps wants it: no cancel, Maps sends its own 0x227 + 0x558 at once ('$(cut -d' ' -f2- /tmp/.ndg_ptimer_status)')" || ko "handback $(cat "$T/q46") $(cat "$T/calls.txt") $(tail -5 "$PL")"
-  : > "$T/calls.txt"; sed -i 's/^AA_PRECOND=2/AA_PRECOND=0/' /tmp/.ndg_settings.conf; sleep 1.5
+  : > "$T/calls.txt"; sed -i 's/^AA_PRECOND=1/AA_PRECOND=0/' /tmp/.ndg_settings.conf; sleep 1.5
   grep -q "$PCAN" "$T/calls.txt" && ok "Maps switched off after the handback -> the relay owes and sends the vendor cancel" || ko "relay cancel after handback $(cat "$T/calls.txt")"
   : > "$T/calls.txt"; sh "$U/modules/precond/start.sh" > "$T/q45b" 2>&1; sleep 2; sh "$U/modules/precond/stop.sh" > "$T/q46b" 2>&1; sleep 0.5
   grep -q '^02 27 08 FF 00 00 02 60' "$T/calls.txt" && grep -q "$PCAN" "$T/calls.txt" && grep -q 'off: stopped$' /tmp/.ndg_ptimer_status \
     && ok "manual START/STOP with Maps preconditioning off: the timer sends the vendor cancel itself" || ko "manual alone $(cat "$T/calls.txt") $(cat /tmp/.ndg_ptimer_status)"
   # unplug: payload.sh SIGTERMs every CANService at once -> no handoff to a dying follower; the cancel goes out
-  sed -i 's/^AA_PRECOND=0/AA_PRECOND=2/' /tmp/.ndg_settings.conf; sleep 1.5; sh "$U/modules/precond/start.sh" > /dev/null 2>&1; sleep 2
+  sed -i 's/^AA_PRECOND=0/AA_PRECOND=1/' /tmp/.ndg_settings.conf; sleep 1.5; sh "$U/modules/precond/start.sh" > /dev/null 2>&1; sleep 2
   hb0=$(grep -c HANDOFF "$FL"); : > "$T/calls.txt"; for p in /proc/[0-9]*; do case "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" in *CANService*precond-timer*|*CANService*nav-follow*) kill -TERM "${p#/proc/}";; esac; done; sleep 4
   [ "$(grep -c "$PCAN" "$T/calls.txt")" -ge 1 ] && [ -z "$(sed -n "/$PCAN/,\$p" "$T/calls.txt" | grep '^02 27 08 FF 00 00 02')" ] && [ "$(grep -c HANDOFF "$FL")" = "$hb0" ] \
     && ok "unplug (SIGTERM to both at once): the vendor cancel goes out, nothing re-arms afterwards" || ko "unplug $(cat "$T/calls.txt") $(tail -6 "$PL")"
