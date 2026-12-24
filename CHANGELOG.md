@@ -89,7 +89,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   `vbtd-51` too (same switch): it finds what it needs by symbol name, byte-checks the receive handler and stops unless
   that validates. It does not check the layout of vbtd's connection table, which is the same on the three builds
   compared so far; on a build where it differs, wireless Android Auto / CarPlay should simply not link (untested).
-  This is what lets firmware 240710 attempt a wireless start.
+  This is what lets firmware 240710 attempt a wireless start. When a start is refused only because of files this
+  switch covers, the Android Auto / CarPlay status now says to switch on "Untested features" instead of a bare
+  "firmware differs".
 - **CarPlay phone switcher** (`CP_SWITCHER`, off by default, also needs "Untested features"; untested on a car): the CarPlay page lists the phones paired with
   the car while CarPlay runs; tap one to move CarPlay to it (the current session ends first). The list lives in RAM, and
   phone addresses never reach the page or the logs. After addioCable's switcher.

@@ -111,6 +111,11 @@ EXP_RCV=124796e1c62220f62471d4ea8fb0372fdf90049aca698cd2284c594d26541718,0d71cef
 # 260319 / 260820) - on a build where it differs the bridge should find no link, but that is untested.
 # libreceiver-lib stays strict: its shims pin addresses (byte-identical across every validated build).
 fp_generic_ok(){ case "$1" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so|/app/bin/vbtd-51) grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null;; *) return 1;; esac; }
+# what the Android Auto page shows on a refusal: say so when "Untested features" would let this build be tried
+_fpstrict=0
+fp_refuse(){ if [ "$_fpstrict" = 0 ] && ! grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null; then
+    mark "REFUSED: new firmware build, not validated - switch on Untested features (NDG Settings) to try it"
+  else mark "REFUSED: firmware differs from the validated build"; fi; }
 D=/run/ndg_aa; CMD=$D/cmd; VCMD=$D/vbtd_cmd; NLOG=$D/native.log; VLOG=$D/vbtd.log
 # key: payload.sh exports the per-stick one; a start from the hub / a re-arm reads the same file (on-car: a re-armed start
 # used a random key, and CarPlay then refused the shared AP as "different config")
@@ -297,9 +302,9 @@ for pair in "/app/bin/AppProjection $EXP_APP" "/app/lib/liblinux-head-unit.so $E
   f=${pair% *}; want=${pair#* }; got=$(sha256sum "$f" 2>/dev/null | cut -c1-64)
   if case ",$want," in *",${got:-none},"*) true;; *) false;; esac; then echo "  fingerprint OK  $f" >>"$L"
   elif [ -n "$got" ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: tried, its own run-time checks decide" >>"$L"
-  else echo "  fingerprint MISMATCH $f got=$got" >>"$L"; ok=0; fi
+  else echo "  fingerprint MISMATCH $f got=$got" >>"$L"; ok=0; case "$f" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so|/app/bin/vbtd-51) [ -n "$got" ] || _fpstrict=1;; *) _fpstrict=1;; esac; fi
 done
-[ $ok = 1 ] || { mark "REFUSED: firmware differs from the validated build"; finish 2; }
+[ $ok = 1 ] || { fp_refuse; finish 2; }
 fi
 # At-plug start (payload.sh AAEARLY): the head unit may still be booting -> wait for AppProjection (AA_WAIT_APP s).
 P=$(pidof1 AppProjection); _w=0
@@ -323,10 +328,10 @@ if [ "$FAST" = 1 ]; then   # join the background fingerprints (bounded); a hash 
     _pr=$(cat "$FPD/$_k.want" 2>/dev/null); f=${_pr% *}; want=${_pr#* }; got=$(cat "$FPD/$_k.got" 2>/dev/null)
     case ",$want," in *",${got:-none},"*) echo "  fingerprint OK  $f" >>"$L";;
       *) if [ -n "$got" ] && [ "$got" != none ] && fp_generic_ok "$f"; then echo "  fingerprint UNKNOWN $f got=$got - TRY_UNTESTED=1: tried, its own run-time checks decide" >>"$L"
-         else echo "  fingerprint MISMATCH $f got=${got:-not computed within ${AA_FP_WAIT:-90}s}" >>"$L"; ok=0; fi;; esac
+         else echo "  fingerprint MISMATCH $f got=${got:-not computed within ${AA_FP_WAIT:-90}s}" >>"$L"; ok=0; case "$f" in /app/bin/AppProjection|/app/lib/liblinux-head-unit.so|/app/bin/vbtd-51) [ -n "$got" ] && [ "$got" != none ] || _fpstrict=1;; *) _fpstrict=1;; esac; fi;; esac
     _k=$((_k+1)); done
-  [ "$FPN" -ge 3 ] || ok=0; rm -rf "$FPD"; echo "  fingerprints (parallel) joined after $((_fw/4))s" >>"$L"
-  [ $ok = 1 ] || { mark "REFUSED: firmware differs from the validated build"; finish 2; }
+  [ "$FPN" -ge 3 ] || { ok=0; _fpstrict=1; }; rm -rf "$FPD"; echo "  fingerprints (parallel) joined after $((_fw/4))s" >>"$L"
+  [ $ok = 1 ] || { fp_refuse; finish 2; }
   # S2b baselines: the EV shim's log counts, and whether it is already in this AppProjection
 # >>> mod:ev-model
   EV_A0=$(grep -cE 'ARMED:|arm: already armed' /tmp/ev_aa_model.log 2>/dev/null); EV_A0=${EV_A0:-0}

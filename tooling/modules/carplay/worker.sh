@@ -152,7 +152,7 @@ fi
 VHASH=$(sha256sum /app/bin/vbtd-51 2>/dev/null | cut -c1-64)
 case ",$PROJ_VBT_HASHES," in *",${VHASH:-none},"*) ;; *)   # unlisted: only with TRY_UNTESTED=1 (bridge-ensure.sh's landmark check decides)
   if [ -n "$VHASH" ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null; then mark "vbtd-51 fingerprint UNKNOWN ($VHASH) - TRY_UNTESTED=1: tried"
-  else mark "REFUSED: vbtd-51 fingerprint mismatch ($VHASH)"; exit 4; fi;; esac
+  else mark "REFUSED: new firmware build (vbtd-51 $VHASH), not validated - switch on Untested features (NDG Settings) to try it"; exit 4; fi;; esac
 
 sec "CarPlay: choose per-stick projection identity"
 PSK=$(tr -cd 'A-Za-z0-9' <"$USB_ROOT/.ndg_aa_psk" 2>/dev/null | head -c 32)

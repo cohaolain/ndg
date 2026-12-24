@@ -18,7 +18,7 @@ GOT=$(sha256sum /app/bin/vbtd-51 2>/dev/null | cut -c1-64)
 # byte-checks the receive handler; the "landmarks VALIDATED" wait below is the gate (exit 7 when it does not validate).
 case ",$VBTHASH," in *",${GOT:-none},"*) ;; *)
   if [ -n "$GOT" ] && grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null; then echo "bridge: vbtd-51 fingerprint UNKNOWN $GOT - TRY_UNTESTED=1: tried, the bridge's landmark check decides" >>"$L"
-  else echo "bridge: refused vbtd firmware fingerprint $GOT" >>"$L"; exit 4; fi;; esac
+  else echo "bridge: refused vbtd firmware fingerprint $GOT (not validated; Untested features in NDG Settings lets it be tried)" >>"$L"; exit 4; fi;; esac
 LOCK=/tmp/.ndg_vbtd_bridge.lock; n=0
 while ! mkdir "$LOCK" 2>/dev/null; do
   p=$(cat "$LOCK/pid" 2>/dev/null); [ -n "$p" ] && [ -d "/proc/$p" ] || { rm -rf "$LOCK"; continue; }
