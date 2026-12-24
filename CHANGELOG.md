@@ -17,9 +17,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **E-GMP preconditioning** (Maps and the manual button) now only needs "Untested features"; it heated an EV6's battery
   (**ultragain**)
 - **Wireless CarPlay** fixes from a Kia Sportage on 260319 (**mtp-24**)
-- **New firmware supported — the Hyundai Inster, and the 260820 build the Ioniq 5, Sportage and Kona share:** wireless
-  Android Auto, the EV energy model and cluster turn-by-turn now recognise this `S5W_L` build (**h7io** confirmed wireless
-  AA on a Sportage). Reported working on cars, not yet tested on ours.
+- **Less tied to one firmware build.** The Bluetooth bridge now finds what it needs by symbol instead of fixed addresses
+  (one build covers 260128 / 260319 / 260820), and the new **260820** image — shared by the Inster, Ioniq 5, Sportage and
+  Kona — is recognised (**h7io** confirmed wireless AA on a Sportage; not tested on ours). There are also opt-in paths
+  that derive everything at run time for firmware with no entry at all (off by default, proven on one car so far).
 - **Faster Wireless AA start:** NDG no longer waits on the USB stick while it starts or applies settings (up to 35 s each time)
 - **Cluster turn-by-turn** shows the roundabout exit arrow that newer Google Maps sends (it showed no turn)
 - **Stick inserted after start-up:** wireless AA no longer restarts itself once (about 45 s lost)
@@ -230,7 +231,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 #### Thanks
 
 cheesedasher (Ioniq 5 AU on 240710: the DHCP report, the 0x0A2 wheel speeds, a timed drive recording), mtp-24 (wireless
-CarPlay on a Kia Sportage NQ5, 260319), ultragain (the EV6 preconditioning test this relies on).
+CarPlay on a Kia Sportage NQ5, 260319), ultragain (the EV6 preconditioning test this relies on), h7io (260820 across the
+S5W_L cars and the Sportage wireless-AA offsets, #13 / #16), LocalPaperAI (addioCable: the CarPlay fixes, 80 MHz hotspot
+and video-tuned connection), thewillwilson (usb2root home-screen reload, PR #10; the imperial-unit encoding),
+JaredReabow (projection-hotspot country, PR #17).
 
 ## v2026.12.18 (18 December 2026)
 
