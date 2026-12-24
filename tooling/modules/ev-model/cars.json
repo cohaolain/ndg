@@ -66,6 +66,37 @@
    ]
   },
   {
+   "car": "ioniq5",
+   "name": "Hyundai IONIQ 5",
+   "cartype": [
+    "NE"
+   ],
+   "pvv": [
+    "0x26"
+   ],
+   "variants": [
+    {
+     "id": "ioniq5-lr-77400",
+     "name": "Hyundai IONIQ 5 Long Range (77.4 kWh)",
+     "source": "community",
+     "verified": 0,
+     "default": 1,
+     "band_wh": [72000,81000],
+     "capacity_wh": 77400,
+     "mass_kg": 2200,
+     "motor_w": 168000,
+     "road_a_n": 190.0,
+     "road_b": 0.0,
+     "road_c": 0.40,
+     "dc_peak_w": 235000,
+     "obc_w": 10900,
+     "curve_ref_wh": 77400,
+     "curve_kw": [230,230,230,231,231,231,231,231,232,232,232,232,232,233,233,233,233,233,233,234,234,234,234,234,235,235,235,235,234,234,234,234,233,233,233,232,232,232,231,231,231,231,230,230,230,229,229,229,229,228,228,197,166,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,135,70,65,59,54,48,46,42,40,36,34,32,30,29,27,26,23,20,17,14,12],
+     "note": "Community calibration from Open-HMG/projection-ev-routing docs/ENERGY-MODEL.md and tools/build_ioniq5_model.py (commit f19967f): 77.4 kWh long-range reference, road load A=190 N / C=0.40 fitted on a 2023 Ioniq 5 RWD (highway logs), mass 2200 kg incl. driver/load, motor default RWD 168 kW. DC curve is the referenced 800 V curve resampled to 1% display-SoC steps (charger-side max power; 0.95 efficiency is the NDG default); curve peaks 235 kW, bulk plateau 135 kW, taper from 80%. OBC 10.9 kW. Unverified in NDG: AWD/other tires/ambient and a degraded pack differ; usable capacity should be measured for the individual car."
+    }
+   ]
+  },
+  {
    "car": "ev6",
    "name": "Kia EV6",
    "cartype": [
