@@ -29,6 +29,11 @@ ts(){ date +%H:%M:%S 2>/dev/null || cut -d. -f1 /proc/uptime; }
 # they compete on equal footing with the head unit's own apps. renice/ionice to idle so we only run when a core is free;
 # this changes scheduling only, never what the watcher does or how often. Guarded: busybox may lack either applet.
 ndg_lopri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:-15}" -p $$ >/dev/null 2>&1; command -v ionice >/dev/null 2>&1 && ionice -c 3 -p $$ >/dev/null 2>&1; }
+# The opposite for a short start-up path the driver is waiting on: at boot both cores are 100 % busy with 20-40 tasks
+# queued for minutes (sysmon 2026-12-24), so a start that needs a few CPU-seconds took over a minute of wall time at
+# nice 0. ndg_hipri lifts this shell (and what it starts) to nice -10; ndg_nopri puts it back. Scheduling only.
+ndg_hipri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:--10}" -p $$ >/dev/null 2>&1; }
+ndg_nopri(){ command -v renice >/dev/null 2>&1 && renice -n 0 -p $$ >/dev/null 2>&1; }
 # car busybox has NO `timeout` applet -> shell-watchdog fallback so T actually caps (a no-op would let a
 # blocking call hang the whole module/payload). See payload.sh for the rationale.
 if command -v timeout >/dev/null 2>&1; then T(){ _t=$1; shift; timeout "$_t" "$@"; }

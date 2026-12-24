@@ -61,7 +61,7 @@ AA_STABLE_CACHE=${AA_STABLE_CACHE:-/tmp/.ndg_aa_stable}
 aa_fast_on(){ _af=${AA_FAST_START:-$(sed -n 's/^AA_FAST_START=\([01]\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)}; [ "${_af:-1}" = 1 ]; }
 aa_proc_start(){ _s=$(cat "$AA_PROC/$1/stat" 2>/dev/null) || return 1; _s=${_s##*) }; set -- $_s; [ $# -ge 20 ] || return 1; shift 19; echo "$1"; }
 aa_stable_pid(){
-  _sn=$1; _ss=${2:-8}; _sm=${3:-90}; _sl=${4:-/dev/null}; _sw=0; _sp=""; _sseen=0
+  _sn=$1; _ss=${2:-8}; _sm=${3:-90}; _sl=${4:-/dev/null}; _sw=0; _sp=""; _sseen=0; _st0=$(aa_uptime)
   if aa_fast_on; then
     _p=$(aa_pid_of "$_sn"); _su=$(aa_uptime)
     if [ -n "$_p" ] && [ "${_su:-0}" -ge "${AA_FAST_MIN_UP:-45}" ] && aa_proc_ok "$_p" && \
@@ -88,7 +88,9 @@ aa_stable_pid(){
     if [ "$_sw" -ge "$_sm" ]; then echo "pid-wait: $_sn not stable after ${_sw}s${_sp:+ (last pid $_sp)}" >>"$_sl"
       [ -n "$_sp" ] && echo "$_sp"; return 1; fi
     [ -n "${AA_PID_STOPF:-}" ] && [ -f "$AA_PID_STOPF" ] && return 2
-    sleep 1; _sw=$((_sw+1))
+    # seconds watched = real time, not loop turns: on the busy 2-CPU unit at boot one turn (sleep 1 + a few /proc
+    # reads) took over 2 s, so the "8 s" watch cost 17-22 s on-car (2026-12-24). The turn count stays the floor.
+    sleep 1; _sw=$((_sw+1)); _se=$(( $(aa_uptime) - ${_st0:-0} )) 2>/dev/null; [ "${_se:-0}" -gt "$_sw" ] 2>/dev/null && [ -n "$_st0" ] && _sw=$_se
   done; }
 
 # aa_inject_stable NAME INJECTOR SO [MAX_S=90] [TRIES=8]

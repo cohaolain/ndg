@@ -10,6 +10,14 @@
 # The same rule covers a new plug in the same boot: the plug's early start restarts the previous session's instance unless
 # a phone is connected on it (that one keeps running and keeps logging into the previous session's folder).
 D="$(dirname "$0")"
+# Start-up priority (UNTESTED: only with TRY_UNTESTED=1; AA_START_PRIO=0 keeps it off): the head unit's two cores are
+# fully busy for minutes after boot, so this start runs at nice -10 until it listens for the phone (wireless.sh S9 puts
+# it back to 0). /tmp/.ndg_aa_prio tells wireless.sh, which keeps this pid across the exec below.
+_wn=""; rm -f /tmp/.ndg_aa_prio
+if grep -q '^TRY_UNTESTED=1' /tmp/.ndg_settings.conf 2>/dev/null && ! grep -q '^AA_START_PRIO=0' /tmp/.ndg_settings.conf 2>/dev/null && \
+   command -v renice >/dev/null 2>&1 && renice -n -10 -p $$ >/dev/null 2>&1; then
+  echo $$ > /tmp/.ndg_aa_prio; command -v nice >/dev/null 2>&1 && _wn="nice -n 10"
+fi
 . "$D/_aa_state.sh"
 op=$(aa_owner_pid)
 if [ -n "$op" ]; then
@@ -34,7 +42,7 @@ fi
 # hotspot and exits with it. Off by default: on a drive the client's channel switches dropped Android Auto.
 if [ "$(sed -n 's/^WIFI_DUAL=\([0-9]*\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" = 1 ] && \
    [ "$(sed -n 's/^DEBUG_TOOLS=\([0-9]*\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" = 1 ] && [ -f "$D/../ssh/_wifi_dual.sh" ]; then
-  ( sh "$D/../ssh/_wifi_dual.sh" watch ) </dev/null >/dev/null 2>&1 &
+  ( $_wn sh "$D/../ssh/_wifi_dual.sh" watch ) </dev/null >/dev/null 2>&1 &
 fi
 # <<< mod:ssh
 exec env NDG_AA_MODE=full sh "$D/wireless.sh" "$@"

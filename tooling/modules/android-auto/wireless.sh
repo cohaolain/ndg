@@ -293,6 +293,7 @@ if [ "${NDG_REVERT:-0}" = 1 ]; then
 fi
 
 sec "S0 guards (mode=$MODE)"
+AAPRIO=0; [ "$(cat /tmp/.ndg_aa_prio 2>/dev/null)" = "$$" ] && { AAPRIO=1; echo "  start-up priority: nice -10 until the phone can connect (untested; AA_START_PRIO=0 keeps it off)" >>"$L"; }
 [ -f "$BTPG" ] && { echo "  a Bluetooth auto-connect pause was left over from an earlier session - switching it back on" >>"$L"; bt_page resume; }
 case "$MODE" in selftest|full|wired) ;; *) mark "REFUSED: unknown NDG_AA_MODE=$MODE"; finish 2;; esac
 mark "S0 starting wireless Android Auto (checks)"   # replaces the previous run's last line at once (full mode only)
@@ -463,7 +464,7 @@ _dpi=$(tr -cd '0-9' < /tmp/.ndg_aa_dpi 2>/dev/null); [ -n "$_dpi" ] && { _s3=$(n
 # session (evidence: "1" = the car's own store says show it) and starts a 2 Hz state watch (aawatch lines in native.log).
 sv(){ sed -n "s/^$1=\([0-9]*\).*/\1/p" /tmp/.ndg_settings.conf 2>/dev/null | head -n 1; }
 AAO=$(sv AA_AUTO_OPEN); AAO=${AA_AUTO_OPEN:-${AAO:-0}}; ANS=$(sv AA_NOTICE_SKIP); ANS=${AA_NOTICE_SKIP:-${ANS:-0}}
-_s3=$(nlc); send "$CMD" aastate; settle "$_s3" "aastate: stored"; probe_bg "76-after-native-helper"
+_s3=$(nlc); send "$CMD" aastate; settle "$_s3" "aastate: (stored|REFUSED)"; probe_bg "76-after-native-helper"
 if [ "$MODE" != selftest ] && [ "$ANS" = 1 ]; then send "$CMD" "notice skip"; else send "$CMD" "notice factory"; fi
 if [ "$MODE" != selftest ] && [ "$AAO" = 1 ]; then send "$CMD" "autoopen on ${AA_OPEN_DELAY:-4}"; else send "$CMD" "autoopen off"; fi
 # navigation priority (AA_NAV_FOCUS, 0 = stock): car navigation vs Android Auto (features/aa-nav-focus/README.md)
@@ -547,8 +548,12 @@ _n0=$(wc -l < "$NLOG" 2>/dev/null); _n0=${_n0:-0}; _v0=$(wc -l < "$VLOG" 2>/dev/
 newlines(){ _nc=$(wc -l < "$NLOG" 2>/dev/null); [ "${_nc:-0}" -lt "$_n0" ] && _n0=0   # file replaced -> from its start
   _vc=$(wc -l < "$VLOG" 2>/dev/null); [ "${_vc:-0}" -lt "$_v0" ] && _v0=0
   { tail -n +$((_n0+1)) "$NLOG"; tail -n +$((_v0+1)) "$VLOG"; } 2>/dev/null; }
-send "$CMD" "start $IP 5288 $PJ_SSID $PJ_PSK $BSSID$FORCE"; sleep 1
+send "$CMD" "start $IP 5288 $PJ_SSID $PJ_PSK $BSSID$FORCE"
+if [ "$FAST" = 1 ]; then   # poll for the helper's answer at 0.25 s (was: sleep 1, then 1 s polls; 3-6 s on-car)
+  _i6=0; while [ "$_i6" -lt 24 ] && ! newlines | grep -q "bridge: waiting for the SPP bridge"; do sleep 0.25; _i6=$((_i6+1)); done
+else sleep 1
 _i6=0; while [ "$_i6" -lt 5 ] && ! newlines | grep -q "bridge: waiting for the SPP bridge"; do sleep 1; _i6=$((_i6+1)); done
+fi
 newlines | grep -q "bridge: waiting for the SPP bridge" && mark "S6 native listening on $D/spp.sock" || { mark "STOP: native start failed"; teardown native-start; finish 7; }
 
 chk_stop S7
@@ -601,6 +606,9 @@ done
 rm -f "$_lr"
 [ "$_listen" = 1 ] && mark "S8 ListenSPP accepted after ${_li} retries" || mark "S8 ListenSPP failed after ${_li} retries (see D-Bus replies)"
 
+# the start is done: back to the normal priority, and the daemons it started with it (hotspot, DHCP)
+if [ "$AAPRIO" = 1 ]; then ndg_nopri; rm -f /tmp/.ndg_aa_prio
+  for _pp in $(pidof wpa_supplicant udhcpd dropbear 2>/dev/null); do renice -n 0 -p "$_pp" >/dev/null 2>&1; done; fi
 if [ "$PJ_WAIT" -eq 0 ]; then
   sec "S9 waiting indefinitely for the phone (Stop exits)"
 else
