@@ -819,12 +819,28 @@ static void net_tune(int port, int recheck) {
  *      longer. -> 15000 ms, only while the device type is wireless (a cable session keeps 3000 ms).
  *   3. The phone's :5288 socket has a 5 s receive timeout and the factory read treats a timeout as a dead link. -> 120 s on
  *      the phone connection (the ping checker still watches the link). The listener keeps its factory timeout.
+ *   4. The audio sinks are set up with max_unacked = 1: every audio packet waits for the previous one's acknowledgement,
+ *      so one late ACK over Wi-Fi is an audible gap. -> 16, written when the factory registers a sink's audio format
+ *      (AudioSink::addSupportedConfiguration), and only if the field (AudioSink+0x20, addioCable's offset) reads exactly
+ *      the factory 1 at that moment: on a build where the layout differs it is left alone and the log says what was
+ *      there. Not for a cable session (device type USB).
  * addioCable interposes the symbols with LD_PRELOAD. This helper arrives in a running process, so it redirects the
  * library's own JUMP_SLOTs instead, found BY NAME in its relocation table (no per-firmware address): a slot is taken only
  * if its symbol resolves into liblinux-head-unit (libc for setsockopt) and the slot still holds that function or the
  * library's lazy stub. The three ping slots go in together or not at all. Nothing is ever put back (the .so stays loaded). */
 static volatile int LF_WL;       /* 1 while DeviceManager's device type is wireless (monitor thread) */
-static int LF_ON, LF_PING, LF_SOCK;
+static int LF_ON, LF_PING, LF_SOCK, LF_AUD;
+typedef int (*lf_ac_fn)(void *, unsigned, unsigned, unsigned); static lf_ac_fn lf_o_ac;
+static int lf_devtype(void);
+static int hk_lf_ac(void *sink, unsigned rate, unsigned bits, unsigned ch) {
+    if (sink) {
+        int32_t *p = (int32_t *)((char *)sink + 0x20), cur = 0; int dt = lf_devtype();
+        if (dt == 0) lg("link fix: audio sink %u Hz %u ch on a cable session - window left alone", rate, ch);
+        else if (sread((uintptr_t)p, &cur, 4) || cur != 1) lg("link fix: audio sink %u Hz %u ch: the window field reads %d, not the factory 1 -> left alone", rate, ch, (int)cur);
+        else { *p = 16; lg("link fix: audio sink %u Hz %u-bit %u ch: unacknowledged-packet window 1 -> 16", rate, bits, ch); }
+    }
+    return lf_o_ac(sink, rate, bits, ch);
+}
 typedef long (*lf_ts_fn)(void *); typedef int (*lf_st_fn)(void *, int *, long, void (*)(int, void *), void *);
 typedef long (*lf_ct_fn)(void *, long, long); typedef int (*lf_so_fn)(int, int, int, const void *, socklen_t);
 static lf_ts_fn lf_o_ts; static lf_st_fn lf_o_st; static lf_ct_fn lf_o_ct; static lf_so_fn lf_o_so; static void *lf_pingcb;
@@ -953,9 +969,18 @@ static void linkfix_install(void) {
         lf_o_so = (lf_so_fn)r_so; if (!lf_write(s_so, (uintptr_t)hk_lf_so)) LF_SOCK = 1;
         lg("link fix: phone-connection receive timeout %s (%d s)", LF_SOCK ? "ARMED" : "write FAILED", LF_RCVTIMEO_S);
     }
+    uintptr_t s_ac; void *r_ac;
+    if (!lf_find(&L, "_ZN9AudioSink25addSupportedConfigurationEjjj", 0, &s_ac, &r_ac)) {
+        lf_o_ac = (lf_ac_fn)r_ac; if (!lf_write(s_ac, (uintptr_t)hk_lf_ac)) LF_AUD = 1;
+        lg("link fix: audio window %s (1 -> 16 from the next session's sink set-up)", LF_AUD ? "ARMED" : "write FAILED");
+    }
     LF_ON = 1;
 }
 static int lf_rcvtimeo_on(void) { return LF_SOCK; }
+static int lf_devtype(void) {   /* 0 usb, 1 wireless, 2 none; -1 unknown */
+    if (!OK_LANDMARKS || !dmGetDeviceType) return -1;
+    void *m; void *dm = dm_of(&m); return dm ? dmGetDeviceType(dm) : -1;
+}
 static void *monitor_thread(void *u) {
     (void)u; int l0 = -1, e0 = -1;
     for (int i = 0; i < 20 && !BRIDGE_ON; i++) usleep(50000);

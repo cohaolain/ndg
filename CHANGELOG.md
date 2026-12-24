@@ -91,6 +91,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   off). From addioCable, which found these on the same factory library; not seen on our car yet. The ping check uses
   the monotonic clock (a head-unit time correction of more than 3 s no longer ends a healthy session), its timeout is
   15 s instead of 3 s while the session is wireless, and the phone connection's receive timeout is 120 s instead of 5 s.
+  Audio packets no longer wait for each acknowledgement one by one (window 1 -> 16; only where the factory value is
+  found in place, and not on a cable session).
   The slots are found by name in the running library, so no firmware table is involved; the helper's log says what it
   armed.
 - **Hotspot radio settings** (untested, off by default: needs "Untested features" and `AA_NET_TUNE` on). From addioCable:

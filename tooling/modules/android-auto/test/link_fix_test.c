@@ -25,6 +25,10 @@ int main(int argc, char **argv) {
     chk("wireless: 8 s answer tolerated", f_ct(8000) == 2500);
     chk("wireless: 20 s answer still a timeout", f_ct(20000) == 20000);
     chk("an answer across the clock change (negative) -> 0", f_ct(-1700000000000L) == 0);
+    int (*f_ac)(void *) = dlsym(h, "fake_ac"); int32_t sink[16]; load_maps();
+    chk("audio window armed", LF_AUD == 1);
+    memset(sink, 0, sizeof sink); sink[8] = 1; chk("audio sink call passes through", f_ac(sink) == 48000); chk("audio window 1 -> 16", sink[8] == 16);
+    sink[8] = 4; f_ac(sink); chk("a window that is not the factory 1 is left alone", sink[8] == 4);
     int ls = socket(AF_INET, SOCK_STREAM, 0), one = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(5288) };
     if (bind(ls, (void *)&a, sizeof a) || listen(ls, 1)) printf("skip  :5288 is busy on this host - socket checks not run\n");
