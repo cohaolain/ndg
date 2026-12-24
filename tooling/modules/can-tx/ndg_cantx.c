@@ -825,9 +825,9 @@ static void pc_match(const char *name, pc_match_t *m){
       if (e[0] && e[0]!='#' && !strcmp(lo,e)){ m->hit=1; m->conn=0; snprintf(m->rule,sizeof m->rule,"marked by you as a charger (this-is-a-charger button)"); fclose(f); return; } }
     fclose(f); } }
 /* the relay target: first charger among the destinations (mode 1) or the final destination (mode 2) */
-typedef struct { int ok; char name[100]; long m, s; int hh, mm, conn, ac_only, idx, n; char rule[120]; } pc_tgt_t;
+typedef struct { int ok; char name[100]; long m, s, kw; int hh, mm, conn, ac_only, idx, n; char rule[120]; } pc_tgt_t;   /* kw: the phone's rated charger power, -1 unknown */
 static void pc_target(const aanav_t *n, int mode, pc_tgt_t *t){
-  memset(t,0,sizeof *t); t->m=t->s=-1; t->hh=t->mm=-1; t->idx=-1;
+  memset(t,0,sizeof *t); t->m=t->s=t->kw=-1; t->hh=t->mm=-1; t->idx=-1;
   char items[8][100]; int ni=0;
   if (n->dests[0]){ const char *p=n->dests; while (*p && ni<8){ const char *q=strstr(p," | "); size_t l=q?(size_t)(q-p):strlen(p);
       if (l>=sizeof items[0]) l=sizeof items[0]-1; memcpy(items[ni],p,l); items[ni][l]=0; ni++; if (!q) break; p=q+3; } }
@@ -838,8 +838,11 @@ static void pc_target(const aanav_t *n, int mode, pc_tgt_t *t){
   long ckw[8]; int anyc=0; for (int i=0;i<8;i++) ckw[i]=-1;
   { const char *p=n->dchg; for (int i=0;i<8 && *p;i++){ long kw; if (*p!='-' && sscanf(p,"%ld/",&kw)==1){ ckw[i]=kw; anyc=1; }
       const char *q=strchr(p,'|'); if (!q) break; p=q+1; } }
-  if (mode==2){ pick = ni ? ni-1 : -1; snprintf(t->rule,sizeof t->rule,"any destination (AA_PRECOND=2)"); }
-  else if (anyc){ for (int i=0;i<ni && i<8;i++) if (ckw[i]>=0){ pick=i;
+  /* under 50 kW is never warmed for, in either mode (the maintainer): mode 2 only when the phone gave no power or >= 50 kW */
+  if (mode==2){ pick = ni ? ni-1 : -1; snprintf(t->rule,sizeof t->rule,"any destination (AA_PRECOND=2)");
+    if (pick>=0 && pick<8 && ckw[pick]>=0){ t->kw=ckw[pick]; t->ac_only = ckw[pick]<50; if (!t->ac_only) t->conn = ckw[pick]>=150 ? 3 : 2;
+      snprintf(t->rule,sizeof t->rule,"any destination (AA_PRECOND=2), the phone's charging-station field (%ld kW)",ckw[pick]); } }
+  else if (anyc){ for (int i=0;i<ni && i<8;i++) if (ckw[i]>=0){ pick=i; t->kw=ckw[i];
       t->conn = ckw[i]>=150 ? 3 : ckw[i]>=50 ? 2 : 0; t->ac_only = ckw[i]<50;
       snprintf(t->rule,sizeof t->rule,"the phone's charging-station field (%ld kW)",ckw[i]); break; } }
   if (mode!=2 && pick<0) for (int i=0;i<ni;i++){ pc_match(items[i],&pm); if (pm.hit){ pick=i; snprintf(t->rule,sizeof t->rule,"%s",pm.rule); t->ac_only=0; t->conn=0; break; } }
@@ -872,7 +875,7 @@ static int pc_follow_ok(aanav_t *n, char *why, size_t wn){
   char tg[260], hb[40];
   if (t.idx<0) snprintf(tg,sizeof tg,"%s%.60s%s",n->dest_name[0]?"'":"",n->dest_name[0]?hide_name(n->dest_name,hb):"(no name)",n->dest_name[0]?(t.n>1?"' (no charger among the stops)":"' (not a charger)"):"");
   else snprintf(tg,sizeof tg,"'%.60s' (charger by %s%s%s)",hide_name(t.name,hb),t.rule,t.n>1?", stop ":"",t.n>1?(t.idx==0?"1":t.idx==t.n-1?"last":"n"):"");
-  if (t.ac_only) snprintf(tg+strlen(tg),sizeof tg-strlen(tg)," AC-only charger: the car ignores AC (test), not armed");
+  if (t.ac_only) snprintf(tg+strlen(tg),sizeof tg-strlen(tg)," AC-only charger (%ld kW, under 50 kW): not armed",t.kw);
   snprintf(why,wn,"setting AA_PRECOND=%d; nav record %s; guidance %s; destination %s %s; car %s",
            mode, !n->ok_rec?"MISSING/INCOMPLETE":fresh?"fresh":"STALE", n->active?"ACTIVE":"inactive",
            dest?"known":"UNKNOWN", tg, cw);
@@ -1581,7 +1584,8 @@ static int pc_relay_step(int lockheld, int carnav){
   if (!ok){
     if (!pc_on) return 0;
     pc_tgt_t t0; int md=setting_int("AA_PRECOND",0); pc_target(&n,md,&t0);
-    int off = md==0 || (md==1 && n.ok_rec && n.active && (t0.idx<0 || t0.ac_only) && (n.dest_name[0] || n.dests[0]));
+    int off = md==0 || (md==1 && n.ok_rec && n.active && (t0.idx<0 || t0.ac_only) && (n.dest_name[0] || n.dests[0]))
+              || (md==2 && n.ok_rec && n.active && t0.ac_only);
     if (pc_lost<0) pc_lost=now;
     if ((off || now-pc_lost>=PC_GRACE_MS) && lockheld) pc_relay_cancel(off?"setting off / destination no longer a charger":"guidance ended or record stale > 10 s");
     return pc_on; }
@@ -1619,7 +1623,8 @@ static int pc_relay_step(int lockheld, int carnav){
         snprintf(w,sizeof w,"precond-relay 0x227 status 2 RE-ASSERT (another app's route state contradicted it)");
         if (!tx(ID_PCST,pc_s8,w,1)) pc_wst=wall_ms(); } } }
   if (now-pc_ldt>=PC_PERIOD_MS){ uint8_t d8[8]; pc_dt(d8,(unsigned)km,(unsigned)mn); char w[120];
-    snprintf(w,sizeof w,"precond-relay 0x558 %ld km %ld min (phone)",km,mn);
+    if (t.kw>=0) snprintf(w,sizeof w,"precond-relay 0x558 %ld km %ld min (phone), charger %ld kW",km,mn,t.kw);
+    else snprintf(w,sizeof w,"precond-relay 0x558 %ld km %ld min (phone)",km,mn);
     if (!tx(ID_PCDT,d8,w,1)) pc_ldt=now; }
   snprintf(g_state,sizeof g_state,"precond relay: %ld km / %ld min",km,mn);
   return 1; }

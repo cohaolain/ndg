@@ -47,12 +47,18 @@ Item {
     property bool pcCancel: pcRaw.indexOf("CANCEL") >= 0 || pcRaw.indexOf("invalid") >= 0
     property bool pcActive: pcMode > 0 && !stopped && !pcCancel && (pcRaw.indexOf("status 2") >= 0 || pcKm !== null)
     property bool pcAc: pcRaw.indexOf("AC-only") >= 0
+    // the charger's rated power: what the relay is using, else the phone's marking of the next charging stop (-1 = none)
+    property var pcKwM: pcRaw.match(/charger (\d+) kW|\((\d+) kW/)
+    property int navKw: { var i = Number(nav.next_charger); var a = String(nav.dchg || "").split("|")
+                          if (!guiding || !(i >= 0) || i >= a.length) return -1
+                          var k = parseInt(a[i]); return isNaN(k) ? -1 : k }
+    property int pcKw: navKw >= 0 ? navKw : ((pcActive || pcAc) && pcKwM ? Number(pcKwM[1] || pcKwM[2]) : -1)
     property var pcRule: pcRaw.match(/charger by ([^)]*\))|charger by ([^;)]*)/)
     property string pcTitle: pcMode === 0 ? "Off"
                            : (stopped ? "Stopped for this route"
                            : (pcActive ? "Battery warming for the charger"
                            : (pcCancel ? "Cancelled (guidance ended)"
-                           : (guiding ? (pcAc ? "AC charger: not warmed (the car ignores AC)"
+                           : (guiding ? (pcAc || (pcKw >= 0 && pcKw < 50) ? "Charger under 50 kW: not warmed"
                                       : (pcRaw.indexOf("hold") >= 0 && pcMode === 1 ? "No charger on this route" : "Waiting…")) : "Waiting for guidance"))))
     property color pcColor: pcMode === 0 ? "#C9CDD2" : (pcActive ? "#5BD17A" : "#D9A441")
     property bool marked: false
@@ -64,7 +70,7 @@ Item {
         help: "Does what the car's own navigation does for a charger on the route: one 'charger on route' message when guidance starts or the charger changes, then distance/time to it every 5 s. "
             + "On our car the battery armed < 1 s after it and the heater started ~60 s later. Cancelled like the car does when guidance ends (10 s grace for phone hiccups), Android Auto disconnects, or this is set Off. "
             + "Which stop is a charger: only the phone's own charging-station marking (Maps sets it for a charger destination and for every charging stop it plans, with the charger's power), or a destination you marked with the button below. No guessing from names. "
-            + "AC chargers (under 50 kW) are never sent: the car treats them as a cancel. 'Any destination' warms the battery for every route. Needs the car's battery-conditioning setting ON. "
+            + "The charger's power is shown below. A charger under 50 kW is never warmed for, in either mode. 'Any destination' warms the battery for every other route. Needs the car's battery-conditioning setting ON. "
             + "Stop for this route: the car gets the cancel at once and Maps leaves the battery alone until this route ends (guidance stops or the destination changes); your choice above stays saved. Resume undoes it. Also on the Preconditioning page."
         Row { x: 0; y: 0; spacing: 12
             Repeater {
@@ -80,7 +86,7 @@ Item {
                                        : "Last step: " + (cc.pcRaw !== "" ? cc.pcRaw : "nothing yet") } }
         Column { x: 0; y: 116; width: parent.width; spacing: 0
             NdgRow { label: "Charger"; vsize: 20
-                     value: cc.pcActive && cc.pcKm ? (cc.pcKm[1] + " km · " + cc.pcKm[2] + " min away") : "--"
+                     value: (cc.pcKw >= 0 ? cc.pcKw + " kW" : "") + (cc.pcActive && cc.pcKm ? ((cc.pcKw >= 0 ? " · " : "") + cc.pcKm[1] + " km · " + cc.pcKm[2] + " min away") : (cc.pcKw >= 0 ? "" : "--"))
                      detail: cc.pcRule ? "found by " + (cc.pcRule[1] || cc.pcRule[2]) : "" }
             NdgRow { label: "Maps stops"; vsize: 20
                      value: cc.guiding ? (cc.nav.dests ? cc.nav.dests : (cc.nav.dest_name || "(no name from the phone)")) : "--" } }

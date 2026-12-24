@@ -410,6 +410,17 @@ k,m=48,45; d=[0xFF,0,0,0,0,k>>3,((k&7)<<5)|((m>>5)&0x1F),(m&0x1F)<<3]; print(' '
 grep -q 'ay=\[02 27 08 FF 00 00 02 60 00 00 00\]' "$T/out" && grep -q "ay=\[05 58 08 $(cat "$T/e")\]" "$T/out" && grep -q "the phone's charging-station field (180 kW)" "$T/out" && ok "AA field 2: DC 180 kW stop -> connector 3, 0x558 to that stop (48 km / 45 min)" || ko "field2 DC $(grep -E 'precond|05 58' "$T/out" | head -4)"
 pc1 '{"dests":"Tesco Town","ndest":1,"dchg":"7/34999/-1","dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
 [ "$(pcs)" = 0 ] && ok "AA field 2 on a keyword-less destination wins over the fallback rules (7 kW -> no arm)" || ko "field2 only $(grep precond "$T/out" | head -2)"
+# charger power: shown on the 0x558 line for the pages; "any destination" does not warm for a charger under 50 kW either
+pc1 '{"dests":"IONITY Testvale","ndest":1,"dchg":"180/33744/-1","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale"}'
+grep -q "precond-relay 0x558 48 km 45 min (phone), charger 180 kW" "$T/out" && ok "0x558 line carries the charger's power (180 kW) for the hub pages" || ko "power line $(grep -E 'precond' "$T/out" | head -3)"
+cp "$ST" "$T/st.keep"; printf 'AA_PRECOND=2\n' > "$ST"
+pc1 '{"dests":"Tesco Town","ndest":1,"dchg":"22/34999/-1","dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
+[ "$(pcs)" = 0 ] && grep -q '22 kW, under 50 kW' "$T/out" && ok "AA_PRECOND=2: a 22 kW charger destination -> not armed (under 50 kW)" || ko "mode2 slow $(grep precond "$T/out" | head -3)"
+pc1 '{"dests":"IONITY Testvale","ndest":1,"dchg":"50/33744/-1","dest_m":48000,"eta_s":2700,"dest_name":"IONITY Testvale"}'
+grep -q 'ay=\[02 27 08 FF 00 00 02 40 00 00 00\]' "$T/out" && ok "AA_PRECOND=2: a 50 kW charger destination -> armed, connector 2" || ko "mode2 50 $(grep precond "$T/out" | head -3)"
+pc1 '{"dests":"Tesco Town","ndest":1,"dest_m":9000,"eta_s":600,"dest_name":"Tesco Town"}'
+[ "$(pcs)" -ge 1 ] && ok "AA_PRECOND=2: a destination without charger data -> still armed (any destination)" || ko "mode2 plain $(grep precond "$T/out" | head -3)"
+cp "$T/st.keep" "$ST"
 # cancel order (vendor, hu_can_tx): 0x558 invalid FIRST, then 0x227 0/0 ~160 ms later
 pc1 "$CHG" 3
 python3 -I - "$T/out" <<'PYEOF' && ok "cancel order like AppNavi: 0x558 invalid first, 0x227 0/0 >= 150 ms later" || ko "cancel order $(grep -E 'CANCEL|invalid' "$T/out")"

@@ -53,6 +53,8 @@ Item {
     property int mapsMode: 0                // the stick's choice (0 off, 1 chargers, 2 any destination)
     property bool mapsStopped: false        // stopped for this route (RAM-only)
     property var mapsKm: mapsLine.match(/0x558 (\d+) km (\d+) min/)
+    property var mapsKwM: mapsLine.match(/charger (\d+) kW|\((\d+) kW/)     // the charger's rated power, from the phone
+    property string mapsKw: mapsKwM ? (mapsKwM[1] || mapsKwM[2]) + " kW " : ""
     property bool mapsOn: mapsMode > 0 && !mapsStopped && mapsLine !== "" && mapsLine.indexOf("CANCEL") < 0 && mapsLine.indexOf("invalid") < 0
                           && (mapsLine.indexOf("status 2") >= 0 || mapsKm !== null)
     // >>> mod:aa-cluster-tbt
@@ -90,11 +92,12 @@ Item {
                          : (scr.indexOf("error") === 0 ? "Couldn't start" : (scr.indexOf("off: finished") === 0 ? "Finished" : (mapsStopped ? "Stopped" : "Off")))
     property color tColor: active ? (pcst === 2 ? "#F0A04A" : "#5BD17A") : (scr.indexOf("error") === 0 ? "#F07A6A" : (mapsStopped ? "#D9A441" : "#C9CDD2"))
     property string sub: running ? ("Charger " + pm[2] + " km · " + pm[3] + " min ahead, counting down")
-                       : (mapsOn ? ("Started by Google Maps" + (mapsKm ? ": charger " + mapsKm[1] + " km · " + mapsKm[2] + " min ahead" : " for a charger on the route"))
+                       : (mapsOn ? ("Started by Google Maps" + (mapsKm ? ": " + mapsKw + "charger " + mapsKm[1] + " km · " + mapsKm[2] + " min ahead" : " for a " + mapsKw + "charger on the route"))
                        : (carOwn ? "Started by the car itself (its own navigation), not by NDG"
+                       : (mapsMode > 0 && !mapsStopped && mapsLine.indexOf("under 50 kW") >= 0 ? "Google Maps: the " + mapsKw + "charger on the route is under 50 kW · not warmed"
                        : (mapsStopped ? "Google Maps preconditioning stopped for this route · Resume lets it carry on"
                        : (scr.indexOf("error") === 0 ? scr.replace(/^error: /, "")
-                       : "Start about 15-30 min before a fast charger; the car's battery conditioning must be on"))))
+                       : "Start about 15-30 min before a fast charger; the car's battery conditioning must be on")))))
     property int pMin: setting("PRECOND_MIN", 15)
     property int pKm: setting("PRECOND_KM", 0)
     property int pConn: setting("PRECOND_CONN", 3)
