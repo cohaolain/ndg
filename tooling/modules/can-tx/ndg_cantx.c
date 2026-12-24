@@ -2168,7 +2168,8 @@ static int pt_run(const char *reqf){
   long tsec = dry && getenv("NDG_PTSECS") ? atol(getenv("NDG_PTSECS")) : 0;   /* host tests only: total in s instead of min */
   int cn=(int)q.cn; long km0=q.km, tot=tsec>0?tsec*1000L:q.mn*60000L, t0=mono_ms(), ldt=-1000000, nchk=t0+1000, nst=0, capend=t0+3600000L;
   char tok[48]; snprintf(tok,sizeof tok,"%s",q.tok);
-  int rc=0, sent=0, need227=1, nupd=0, done=0; unsigned lkm=0, lmn=0; uint8_t s8[8], d8[8];
+  int rc=0, sent=0, need227=1, nupd=0, done=0, nre=0; unsigned lkm=0, lmn=0; uint8_t s8[8], d8[8];
+  long wst=0, tre=-100000;   /* wall time of our last 0x227; last contradiction re-send (mono) */
   while (!g_stop){
     long now=mono_ms();
     if (now>=capend){ logf_("precond-timer: 60 min cap reached"); break; }
@@ -2180,7 +2181,20 @@ static int pt_run(const char *reqf){
     long rem=tot-(now-t0); if (rem<=0){ done=1; logf_("precond-timer: countdown finished (arrived)"); break; }
     unsigned mn=(unsigned)((rem+59999)/60000), km=(unsigned)((km0*rem+tot/2)/tot); if (km<1) km=1;
     if (need227){ need227=0; pc_st(s8,2,cn); char w[80]; snprintf(w,sizeof w,"precond-timer 0x227 status 2 conn %d (%s)",cn,CONN_NAME[cn&3]);
-      if ((rc=tx(ID_PCST,s8,w,1))) break; sent=1; sleep_ms(130); ldt=-1000000; }
+      if ((rc=tx(ID_PCST,s8,w,1))) break; sent=1; wst=wall_ms(); sleep_ms(130); ldt=-1000000; }
+    /* as the Maps relay does: another app's route-state frame that contradicts our standing request (EV6, ultragain #4:
+       AppNavi's 0x0C7 ff 00 00 20 "route active, no station" stopped the heater mid-countdown while our 0x4ED kept
+       counting) -> re-send our 0x227, >= 1 s apart. 3D-High 0x0C7 with byte 0 = 00 is AppSetup's checkbox: ignored. */
+    if (sent){ uint8_t hb[8], ow[8]; char snd[64]; long ht; uint16_t wid=wire_of(ID_PCST,s8,ow);
+      int got = now-tre>=1000 && hu_last(hu_lo(wid),hb,&ht,snd,sizeof snd) && ht>wst+50;
+      if (got){ if (snd[0] && g_busname[0]) got = strcmp(snd,g_busname)!=0; else got = !self_find(wid,hb,wall_ms(),3000,NULL); }
+      if (got && memcmp(hb,ow,8) && !(wid==0x0C7 && hb[0]==0x00)){
+        int st = wid==0x0C7 ? hb[3]>>5 : hb[3];
+        if (st!=2){ char w[120]; tre=now; nre++;
+          if (nre<=20) logf_("precond-timer: another app's route state 0x%03X [%02X %02X %02X %02X %02X %02X %02X %02X] (status %d) contradicts our request - re-sending ours (%d)",
+                             wid,hb[0],hb[1],hb[2],hb[3],hb[4],hb[5],hb[6],hb[7],st,nre);
+          snprintf(w,sizeof w,"precond-timer 0x227 status 2 RE-ASSERT (another app's route state contradicted it)");
+          if ((rc=tx(ID_PCST,s8,w,1))) break; wst=wall_ms(); } } }
     if (mono_ms()-ldt>=PC_PERIOD_MS){ ldt=mono_ms(); pc_dt(d8,km,mn); char w[80]; snprintf(w,sizeof w,"precond-timer 0x558 %u km %u min",km,mn);
       if ((rc=tx(ID_PCDT,d8,w,1))) break; sent=1; lkm=km; lmn=mn; }
     snprintf(g_state,sizeof g_state,"ptimer %s %u km %u min left %ld s of %ld s",CONN_NAME[cn&3],lkm,lmn,rem/1000,tot/1000);

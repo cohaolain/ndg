@@ -591,6 +591,13 @@ grep -q 'RE-TARGET #1 (tokB).*40 km' "$T/pt1" && grep -q 'precond-timer 0x558 40
 grep -q 'countdown finished' "$T/pt1" && grep -q 'DRYRUN.*0x558 invalid' "$T/pt1" && grep -q 'DRYRUN.*CANCEL (0x227 status 0' "$T/pt1" && [ "$rc" = 0 ] && ok "countdown done -> vendor CANCEL (0x558 invalid + 0x227 0/0), rc 0" || ko "end rc=$rc $(tail -4 "$T/pt1")"
 [ "$(grep -c 'CANCEL (0x227 status 0' "$T/pt1")" = 1 ] && ok "exactly one cancel (none between re-targets)" || ko "cancels $(grep -c 'CANCEL (0x227' "$T/pt1")"
 grep 'precond-timer 0x558' "$T/pt1" | sed -n 's/.*0x558 \([0-9]*\) km.*/\1/p' | awk 'NR>1&&$1>p{up++}{p=$1}END{exit up!=1}' && ok "km counts down between sends (one rise = the re-target): $(grep -o '0x558 [0-9]* km' "$T/pt1" | cut -d' ' -f2 | tr '\n' ' ')" || ko "km not decreasing $(grep -o '0x558 [0-9]* km [0-9]* min' "$T/pt1" | tr '\n' ' ')"
+# another app's 0x227 that contradicts ours (status 1 = route, no station) while the timer runs -> ours is sent again (#4)
+echo "3 15 15 tokO" > "$PT"; mkdir -p "$T/huP"; touch "$T/huP/.ndg_hu_alive"
+( for i in $(seq 1 9); do touch "$T/moving_all.json" "$T/moving_can.json"; sleep 1; done ) & TPO=$!   # keep the CAN data fresh
+NDG_HUDIR=$T/huP pt moving env NDG_PTSECS=6 "$S" --dry-run precond-timer x > "$T/ptO" 2>&1 & PO=$!
+sleep 2; echo "ff 00 00 01 00 00 00 00 :1.999" > "$T/huP/.ndg_hu_27"; wait $PO; kill $TPO 2>/dev/null; wait $TPO 2>/dev/null
+grep -q "precond-timer: another app's route state 0x227 .*(status 1) contradicts our request" "$T/ptO" && [ "$(grep -c 'DRYRUN.*precond-timer 0x227 status 2' "$T/ptO")" = 2 ] \
+  && ok "timer: another app's 0x227 status 1 mid-countdown -> our 0x227 re-sent once" || ko "timer re-assert $(grep -c 'DRYRUN.*0x227 status 2' "$T/ptO") $(grep -i 'contradict' "$T/ptO" | head -2)"
 echo "3 15 15 tokC" > "$PT"; rc=$(pt not2d "$S" --dry-run precond-timer x > "$T/pt2" 2>&1; echo $?)
 [ "$rc" = 4 ] && ! grep -q DRYRUN "$T/pt2" && grep -q 'TIMER interlock: not CARFAM 2D' "$T/pt2" && ok "not an Inster (not 2D) -> refused, nothing sent (rc 4)" || ko "not2d rc=$rc $(cat "$T/pt2")"
 echo "3 15 15 tokK" > "$PT"; rc=$(pt kona2d "$S" --dry-run precond-timer x > "$T/pt2k" 2>&1; echo $?)
