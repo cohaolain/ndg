@@ -151,7 +151,10 @@ EOF
   # what the radio is really doing (drops were tied to the country / channel on one car, PR #17): country asked for and
   # read back, channel width and transmit power
   _rc="no wl"; command -v wl >/dev/null 2>&1 && _rc=$(tmo 4 wl -i "$WLAN" country 2>&1 | tr '\n' ' ' | cut -c1-40)
-  echo "ap: radio: country asked $(ap_country), reports ${_rc}; $(tmo 4 iw dev "$WLAN" info 2>/dev/null | grep -E 'channel|txpower' | tr -s ' \t\n' ' ' | cut -c1-120)"
+  # `iw dev info` prints no channel / txpower line on the car (every plug logged an empty tail): ask the driver instead
+  _rw=$(tmo 4 iw dev "$WLAN" info 2>/dev/null | grep -E 'channel|txpower' | tr -s ' \t\n' ' ' | cut -c1-120)
+  [ -n "$_rw" ] || { command -v wl >/dev/null 2>&1 && _rw="chanspec $(tmo 4 wl -i "$WLAN" chanspec 2>&1 | tr '\n' ' ' | cut -c1-30), txpwr $(tmo 4 wl -i "$WLAN" txpwr1 2>&1 | tr '\n' ' ' | cut -c1-60)"; }
+  echo "ap: radio: country asked $(ap_country), reports ${_rc}; ${_rw}"
   printf 'start 10.10.0.10\nend 10.10.0.50\ninterface %s\nlease_file %s/leases\nopt router %s\nopt dns %s\nopt subnet 255.255.255.0\nopt lease 3600\n' "$WLAN" "$ROOT" "$IP" "$IP" > "$ROOT/udhcpd.conf"
   # udhcpd exits at once when $IP is missing from wlan0, and the car's own Wi-Fi client can flush it between
   # AP-ENABLED and here: the phone then joins the AP but never gets an address (WifiConnectStatus -11).

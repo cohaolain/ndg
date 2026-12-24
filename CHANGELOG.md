@@ -116,6 +116,14 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   builds, so the shims pin them exactly as before, and the AppProjection wireless-start landmarks were confirmed against the
   firmware's own binaries (the Sportage offsets and report are **h7io**'s, #13; the Inster is #16).
 
+- **IONIQ 5 in the Android Auto EV model** (**marcelkantor**, #20): a Long Range 77.4 kWh profile, so Google Maps gets
+  the car's battery size, consumption and charging curve instead of the generic estimates. Run on an IONIQ 5 EU RWD on
+  260820. The road-load and 800 V curve figures are from Open-HMG's projection-ev-routing; arrival estimates are not
+  calibrated yet, and other pack sizes use this entry until they have their own.
+- **A car that is not electric gets no battery pages** (untested on such a car; i30 N report, #18): when the head unit
+  reports a non-electric car type, the hub leaves out Battery / Power, Preconditioning and N Sound. A car whose type is
+  not known keeps every page.
+
 #### Changed
 
 - **Less background CPU while driving.** The head unit has two cores, and on a long drive they were pegged, with our own
@@ -139,6 +147,10 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
   automatic start at plug already did (`PJ_WAIT=<seconds>` still sets a limit). After the first minute it checks every
   5 s instead of every second. On his IONIQ 5 a start was still waiting 10 hours later; Stop during the wait and a new
   pairing after a long wait are not yet tried on a car.
+- **No automatic Android Auto restart for a phone on the USB cable.** "Reconnect automatically" (Android Auto page)
+  restarts the projection app when a feature or the display size is switched on during a session. With a phone on the
+  cable, or a wireless adapter in the USB port, it no longer does: the hub says to replug the cable or adapter instead.
+  See Fixed for why. Wireless sessions restart as before.
 - **Wireless Android Auto Bluetooth bridge resolves vbtd-51 by symbol:** vbtd-51's code addresses differ between
   firmware builds (unlike `libreceiver-lib`, which is byte-identical), so the bridge now finds each landmark from
   vbtd-51's own exported symbols and byte-checks the receiver handler before hooking, instead of one build's fixed
@@ -185,6 +197,19 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Head unit close to frozen after changing an Android Auto setting with a USB phone connected** (EV6 with a wireless
+  adapter in the USB port, **konwin**, #8): NDG restarted the projection app to apply the change, the restarted app never
+  took the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s
+  each), holding up every other screen change until a reset. NDG no longer restarts the app for a USB phone (see Changed).
+- **No battery level in Google Maps on E-GMP cars after the first minute** (same report): these cars send the battery
+  level only when it changes, and the EV model dropped a value older than 30 s, so Maps got no model for most of a
+  session. A value from the running decoder is now used whatever its age on these cars. Not yet confirmed on a car.
+- **The manual preconditioning timer keeps the battery heating when the car's own navigation interferes** (EV6,
+  **ultragain**, #4): the factory navigation sent its own "route, no charger" message mid-countdown and the heater
+  switched off while NDG's countdown went on. The timer now notices another app's message and sends its request again,
+  as the Google Maps relay already did. Host-tested; never seen on the Inster.
+- **Battery page: coolant outlet temperature missing on the Kona** (**GitUser-25**, #12): the page read it from a frame
+  the Kona does not send; it now falls back to the frame the Preconditioning and Climate pages already use.
 - **Wireless CarPlay did not start when Android Auto got going first.** Both start at plug and share one staged copy of
   BusyBox; CarPlay rewrote that file in place, which fails while Android Auto's DHCP server is running from it, and the
   CarPlay worker then stopped ("staging busybox failed"). It now writes a new file and renames it over the old one.
@@ -240,7 +265,9 @@ cheesedasher (Ioniq 5 AU on 240710: the DHCP report, the 0x0A2 wheel speeds, a t
 CarPlay on a Kia Sportage NQ5, 260319), ultragain (the EV6 preconditioning test this relies on), h7io (260820 across the
 S5W_L cars and the Sportage wireless-AA offsets, #13 / #16), LocalPaperAI (addioCable: the CarPlay fixes, 80 MHz hotspot
 and video-tuned connection), thewillwilson (usb2root home-screen reload, PR #10; the imperial-unit encoding),
-JaredReabow (projection-hotspot country, PR #17; wireless Android Auto waiting for the phone until stopped, PR #19).
+JaredReabow (projection-hotspot country, PR #17; wireless Android Auto waiting for the phone until stopped, PR #19),
+marcelkantor (IONIQ 5 on 260820: on-car validation and the EV-model profile, #20), konwin (the EV6 USB-adapter report
+and logs, #8), GitUser-25 (Kona reports, #11 / #12), n-oersch (i30 N report, #18).
 
 ## v2026.12.18 (18 December 2026)
 

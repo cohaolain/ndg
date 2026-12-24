@@ -103,8 +103,10 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 **not yet run on 240710**. From his first log on it, pin into the table: the derived CAAPCtrl vtable (logged
 "derived"), the head-unit vtable (logged "from the symbol"), and which landmark group, if any, fails. Still wanted from him:
 - AppProjection's build-id (`readelf -n`), so the table can be keyed by it.
-- vbtd-51 240710 offsets for ndg_vbtd_bridge.c (eventHandlerMap, gBrcmSppCb, BrcmSpp_send, UIPC_Ioctl_Client, ...);
-  until then wireless start refuses (its hash is not in wireless.sh EXP_VBT).
+- vbtd-51 on 240710: no offsets needed any more (the bridge resolves by symbol since d700140), but its hash
+  (1ce5bcb4..) is not in EXP_VBT / PROJ_VBT_HASHES / bridge-ensure.sh, so wireless start still refuses. Before listing it:
+  check on the 240710 binary that the seven symbols and _ZTV27T_VBT_SPP_RECEIVED_DATA_CFM are exported and that
+  VBTSppReceivedDataCfm starts with the RECV_ORIG bytes (his vbtd-51 file, or the 240710 image).
 - navi_mute on 240710: the plain-overload hook and a landmark-keyed entry (sites 0x2431022 / 0x2ad20f8, PLT / GOT and
   the senders derived at run time) are in; host test test/navi_mute_landmark_test.sh. From his first log: the
   "landmark-keyed" line (derived PLT / GOT should be 0x10c3800 / 0x6352240 if his file offsets equal the addresses) and
@@ -112,8 +114,8 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 
 ## Preconditioning on E-GMP
 
-- precond-timer (the manual button) does not re-assert 0x0C7 when AppNavi overwrites it ("route active, no station" stopped
-  an EV6's heating mid-countdown, ultragain #4); only the Maps relay does. Port the relay's overwrite check to pt_run.
+- precond-timer (the manual button) now re-sends its 0x227 / 0x0C7 when another app's route state contradicts it, like the
+  Maps relay (ultragain #4). Host-tested only: wants an EV6 / Ioniq 5 run with a factory-navigation route started mid-countdown.
 - 3D-High preconditioning runs with TRY_UNTESTED=1 alone (EV6-confirmed frames); confirm on an Ioniq 5 (cheesedasher).
 - CarPlay: write the 0xF0 channel-open record in ndg_vbtd_bridge.c's poll_thread (mtp-24's suggestion) and drop
   cp-marker.sh's FIFO write; about 2 of 3 cold starts still stall after the iAP2 negotiation on his Sportage.
@@ -131,3 +133,22 @@ slot 0x75690 rather than his 0x750d0, the read call 0x7D2E0 with its target wild
 - Oldcustard / gschuurman resident (persistent) install: opt-in, untested-flagged; combine gschuurman's installer UI with
   Oldcustard's guards (fw pin, crash-loop, disabled file, stick wins); never CAN TX without a stick.
 - addioCable 32c17d7 / f311a26: CarPlay phone switcher QML, wired-or-wireless popup text (need an app reload on-car).
+
+## Open from the 2026-12-24 issue pass
+
+- Wired Android Auto after a projection restart (konwin #8, EV6 + USB wireless adapter): the restarted AppProjection never
+  switched the phone to accessory mode again and ApplicationManager looped on show-timeouts. settings-apply.sh no longer
+  restarts for a wired session; Tools > Restart projection still does. To find out: does a plain cable behave the same,
+  does an ignition cycle clear it, and would re-authorising the USB device (sysfs `authorized` 0 -> 1) make the phone
+  reconnect once the helpers are armed (that would also apply settings at boot when the adapter is plugged in first).
+- Hotspot country (PR #17): in the 4359 CLM blob PT and AU allow the same channels, widths and powers; they differ in one
+  flag (0x20, set for PT / DE, clear for AU / GB / ES; probably the EU energy-detect rule, unconfirmed). Stock connmand
+  sets DE on EU / Turkey cars, MX on Russia / Mexico, else leaves the nvram default (GB/0). So default PT on a non-EU car
+  is not what stock does: pick the country from the car's region (/tmp/GENERAL_REGION/*, /tmp/country_code_*,
+  /sys/module/micom/parameters/country; check on a car first). Our "ap: radio:" log line gets nothing from `iw` on the
+  car: use `wl chanspec` / `wl curpower`.
+- Non-electric cars (#18): the hub hides the battery pages from MICOM's ECO type; the i30 N's value is not known yet
+  (wants his session.log "car:" line). ADAS lane-keeping state and engine rpm / torque need a CAN recording from that car.
+- Kona (#11): the Charging curve page said "no charge seen since plug-in" during a DC session; wants his canrx.log /
+  a recording of a charge.
+
