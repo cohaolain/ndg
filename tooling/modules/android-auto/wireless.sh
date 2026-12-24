@@ -336,7 +336,14 @@ while [ -z "$P" ] && [ "$_w" -lt "${AA_WAIT_APP:-0}" ]; do [ $_w = 0 ] && mark "
 # Fresh boot: the app manager restarts AppProjection once (~30-40 s after start-up); injecting into the first pid failed
 # on-car ("TracerPid=-1 (missing ...)" -> STOP). Wait for a pid that stays (8 s watched; immediate on a warm head unit).
 . "$NDG_MODS/android-auto/_aa_pid.sh"; AA_PID_STOPF=$STOPF
+# The watch exists so the injector gets a pid that stays. When the helper is already inside this AppProjection (loaded at
+# its start through CarPlay's audio shim, stick in at boot: on-car at uptime 15 s) nothing is injected, and a restarted
+# AppProjection loads it again the same way: no watch (it cost 17-22 s of the start on-car, 2026-12-24).
+if [ "$FAST" = 1 ] && grep -q ndg_aa_native.so "/proc/$P/maps" 2>/dev/null; then _src=0
+  echo "  helper already in AppProjection pid $P (loaded at its start): no settle watch" >>"$L"
+else
 P=$(aa_stable_pid AppProjection "${AA_STABLE_S:-8}" 60 "$L"); _src=$?
+fi
 [ "$_src" = 2 ] && { mark "stop requested while AppProjection settles"; finish 0; }
 [ -n "$P" ] || { mark "REFUSED: AppProjection not running (it went away while settling)"; finish 3; }
 [ "$_src" = 0 ] || mark "WARN: AppProjection pid still changing after 60 s; trying pid $P"

@@ -105,7 +105,8 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **Wireless Android Auto: faster start after boot.** The head unit's two cores are fully busy for minutes after boot,
   so the start's own steps ran several times slower than written. Now: the wait for a settled projection app counts real
   seconds (its "8 s" watch took 17 to 22 s on the car), a refused status query no longer waits out its 3 s limit, and the
-  session-arming answer is polled four times a second. Untested, off by default (needs "Untested features";
+  session-arming answer is polled four times a second. With the stick in at boot the helper is already inside the
+  projection app when it first starts, so the settle watch is skipped altogether in that case. Untested, off by default (needs "Untested features";
   `AA_START_PRIO=0` keeps it off): the start runs at a higher priority (nice -10) until it listens for the phone.
 - **One car file for Google Maps and Apple Maps** (the CarPlay side is untested, off by default: needs "Untested
   features"; `CP_EV=0` keeps it off). `tooling/modules/ev-model/cars.json` now also builds the CarPlay bridge's car table
