@@ -31,6 +31,127 @@ use crate::log;
 pub const BATTERY_WH: u32 = 77_400;
 /// LIVI's `Plugs::parse` names: CCS2 DC and Type 2 (Mennekes) AC with their peak power in W
 pub const PLUGS: &str = "Combo2:235000,Mennekes:10900";
+
+// The cars NDG knows: tooling/modules/ev-model/cars.json, the same file the Android Auto EV model is built from
+// (gen_cars.py writes this table next to cars_gen.h).
+include!("cars_gen.rs");
+
+/// The car this bridge runs in, picked once from cars.json (`select`). Without one (no car type in the
+/// config) everything below is the reference profile the models were made for: the Ioniq 5 77.4 kWh.
+pub struct Profile {
+    pub id: &'static str,
+    pub why: String,
+    pub battery_wh: u32,
+    dc_w: u32,
+    ac_w: u32,
+    curve_kw: Option<&'static [u16; 101]>,
+    /// this car's typical consumption and mass against the reference's: scale the consumption model's tables
+    /// (both 1.0 when cars.json gives the car no wh_per_km)
+    road_ratio: f64,
+    mass_ratio: f64,
+}
+static PROFILE: std::sync::OnceLock<Profile> = std::sync::OnceLock::new();
+const REFERENCE: &str = "ioniq5-lr-77400";
+
+/// Pick the car as the Android Auto model does (ev_aa_model_shim.c pick_car / pick_variant): the MICOM car
+/// type, else the PVV, else the fallback entry; then the variant whose band holds `cap_wh` (the hub's
+/// battery size, 0 = auto), else the car's default one. A size equal to a variant's nominal size means
+/// its usable capacity. Call once, before the identification is built; later calls change nothing.
+pub fn select(cartype: &str, pvv: &str, cap_wh: u32) -> &'static Profile {
+    PROFILE.get_or_init(|| pick(cartype, pvv, cap_wh))
+}
+fn pick(cartype: &str, pvv: &str, cap_wh: u32) -> Profile {
+    let pvv = pvv.to_ascii_lowercase();
+    let (car, mut why) = match CARS.iter().find(|v| !cartype.is_empty() && v.cartype.contains(&cartype)) {
+        Some(v) => (v, format!("CARTYPE={cartype}")),
+        None => match CARS.iter().find(|v| !pvv.is_empty() && v.pvv.contains(&pvv.as_str())) {
+            Some(v) => (v, format!("PVV={pvv}")),
+            None => (&CAR_FALLBACK, format!("no cars.json entry for CARTYPE={cartype} PVV={pvv}")),
+        },
+    };
+    let same = || CARS.iter().filter(|v| v.car == car.car && car.car != "fallback");
+    let default = same().find(|v| v.is_default).unwrap_or(car);
+    let var = if cap_wh > 0 {
+        same().find(|v| (v.band.0..=v.band.1).contains(&cap_wh) || v.nominal_wh == cap_wh).unwrap_or(default)
+    } else {
+        default
+    };
+    let battery_wh = match cap_wh {
+        0 => var.capacity_wh,
+        w if w == var.nominal_wh => var.capacity_wh,
+        w if (10_000..=200_000).contains(&w) => w,
+        _ => var.capacity_wh,
+    };
+    if cap_wh > 0 {
+        why += &format!(", battery size {cap_wh} Wh from the hub");
+    }
+    let reference = CARS.iter().find(|v| v.id == REFERENCE);
+    let (road_ratio, mass_ratio) = match reference {
+        Some(r) if var.wh_per_km > 0 => (f64::from(var.wh_per_km) / f64::from(WH_PER_KM), f64::from(var.mass_kg) / f64::from(r.mass_kg)),
+        _ => (1.0, 1.0),
+    };
+    Profile {
+        id: var.id,
+        why,
+        battery_wh,
+        dc_w: if var.dc_peak_w > 0 { var.dc_peak_w } else { 235_000 },
+        ac_w: if var.obc_w > 0 { var.obc_w } else { 10_900 },
+        curve_kw: var.curve_kw,
+        road_ratio,
+        mass_ratio,
+    }
+}
+/// the battery size sent as batteryMaxWh
+pub fn battery_wh() -> u32 {
+    PROFILE.get().map_or(BATTERY_WH, |p| p.battery_wh)
+}
+/// the plugs for the identification (EU: CCS2 + Type 2) with this car's peak powers
+pub fn plugs() -> String {
+    plugs_for(PROFILE.get())
+}
+fn plugs_for(p: Option<&Profile>) -> String {
+    match p {
+        Some(p) => format!("Combo2:{},Mennekes:{}", p.dc_w, p.ac_w),
+        None => PLUGS.to_string(),
+    }
+}
+/// the charging model's power axis: this car's DC curve at the axis' states of charge, else the reference's
+fn charge_axis_w(p: Option<&Profile>) -> String {
+    match p.and_then(|p| p.curve_kw) {
+        Some(c) => ENERGY_AXIS_WH
+            .iter()
+            .map(|e| (u64::from(c[((e * 100 + u64::from(BATTERY_WH) / 2) / u64::from(BATTERY_WH)).min(100) as usize]) * 1000).to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+        None => CHARGE_AXIS_W.to_string(),
+    }
+}
+/// the consumption model for this car: the reference's tables scaled by the car's typical consumption
+/// (per-speed values and the range figure) and by mass (the altitude terms). An estimate, not a measurement.
+fn consumption() -> String {
+    consumption_for(PROFILE.get())
+}
+fn consumption_for(p: Option<&Profile>) -> String {
+    let Some(p) = p.filter(|p| p.road_ratio != 1.0 || p.mass_ratio != 1.0) else {
+        return CONSUMPTION.to_string();
+    };
+    let mut j: serde_json::Value = serde_json::from_str(CONSUMPTION).expect("consumption model json");
+    let vp = &mut j["vehicle_parameters"];
+    let r3 = |x: f64| (x * 10_000.0).round() / 10_000.0;
+    if let Some(a) = vp["vehicle_consumption_values_wh_per_m"].as_array_mut() {
+        for v in a.iter_mut() {
+            *v = serde_json::json!(r3(v.as_f64().unwrap_or(0.0) * p.road_ratio));
+        }
+    }
+    for k in ["vehicle_altitude_gain_consumption_wh_per_m", "vehicle_altitude_loss_consumption_wh_per_m"] {
+        vp[k] = serde_json::json!(r3(vp[k].as_f64().unwrap_or(0.0) * p.mass_ratio));
+    }
+    j.to_string()
+}
+/// Wh per km for the range figure when the config gives no range
+fn wh_per_km() -> u32 {
+    PROFILE.get().map_or(WH_PER_KM, |p| ((f64::from(WH_PER_KM) * p.road_ratio).round() as u32).max(80))
+}
 const STATUS_UPDATE: u16 = 0xA101;
 const CHARGING_MODEL: u16 = 26;
 const CONSUMPTION_MODEL: u16 = 27;
@@ -50,7 +171,11 @@ const CHARGE_AXIS_W: &str = "230000,235000,228000,160000,160000,70000,48500,3350
 /// by that ratio (about 6 points with 70.4 kWh usable on the 77.4 kWh axis). So the axis always ends at
 /// the frame's own batteryMaxWh. `CHARGING` itself when that is 77.4 kWh or not in the frame.
 fn charging_for(max_wh: Option<u32>) -> String {
-    let Some(cap) = max_wh.filter(|&w| w >= 10_000 && w != BATTERY_WH) else {
+    charging_with(PROFILE.get(), max_wh)
+}
+fn charging_with(p: Option<&Profile>, max_wh: Option<u32>) -> String {
+    let own_curve = p.is_some_and(|p| p.curve_kw.is_some());
+    let Some(cap) = max_wh.or(own_curve.then_some(BATTERY_WH)).filter(|&w| w >= 10_000 && (w != BATTERY_WH || own_curve)) else {
         return CHARGING.to_string();
     };
     let scale = |t: &[u64]| -> Vec<String> {
@@ -61,8 +186,9 @@ fn charging_for(max_wh: Option<u32>) -> String {
         *last = cap.to_string();
     }
     format!(
-        r#"{{"model_id":12582922,"vehicle_parameters":{{"vehicle_energy_axis_wh":[{}],"vehicle_charge_axis_w":[{CHARGE_AXIS_W}],"energy_w_per_h":[{}],"efficiency_factor":0.95}}}}"#,
+        r#"{{"model_id":12582922,"vehicle_parameters":{{"vehicle_energy_axis_wh":[{}],"vehicle_charge_axis_w":[{}],"energy_w_per_h":[{}],"efficiency_factor":0.95}}}}"#,
         axis.join(","),
+        charge_axis_w(p),
         scale(&ENERGY_W_PER_H).join(","),
     )
 }
@@ -90,11 +216,12 @@ const WH_PER_KM: u32 = 180;
 /// batteryWh is the percentage of batteryMaxWh and nothing else (not a measured energy on another scale):
 /// Apple Maps needs batteryWh / batteryMaxWh to be batteryPercentE3 (see `charging_for`).
 pub fn status(soc: Option<f64>, range_km: Option<u16>) -> String {
-    let mut s = format!(r#"{{"batteryMinWh":0,"batteryMaxWh":{BATTERY_WH}"#);
+    let max_wh = battery_wh();
+    let mut s = format!(r#"{{"batteryMinWh":0,"batteryMaxWh":{max_wh}"#);
     if let Some(soc) = soc.filter(|p| (0.0..=100.0).contains(p)) {
         let e3 = (soc * 1000.0).round() as u32;
-        let wh = (BATTERY_WH as u64 * e3 as u64 / 100_000) as u32;
-        let range = range_km.unwrap_or((wh / WH_PER_KM) as u16);
+        let wh = (max_wh as u64 * e3 as u64 / 100_000) as u32;
+        let range = range_km.unwrap_or((wh / wh_per_km()) as u16);
         s += &format!(r#","batteryWh":{wh},"batteryPercentE3":{e3},"range":{range},"rangeWarning":{}"#, e3 <= 20_000);
         if e3 > 0 {
             let full = (range as u64 * 100_000 / e3 as u64).min(1999);
@@ -105,8 +232,27 @@ pub fn status(soc: Option<f64>, range_km: Option<u16>) -> String {
 }
 
 /// the charge the DLT keeper last saw on the bus ("55.5"), if the file holds one
+/// Also reads NDG's CAN state file (a JSON object): its "SOC" while "SOC_OK" is 1.
 pub fn read_soc(path: &str) -> Option<f64> {
-    std::fs::read_to_string(path).ok()?.trim().parse().ok().filter(|p| (0.0..=100.0).contains(p))
+    let t = std::fs::read_to_string(path).ok()?;
+    let t = t.trim();
+    if t.starts_with('{') {
+        return soc_from_can_json(t);
+    }
+    t.parse().ok().filter(|p| (0.0..=100.0).contains(p))
+}
+fn soc_from_can_json(t: &str) -> Option<f64> {
+    let num = |k: &str| -> Option<f64> {
+        let i = t.find(&format!("\"{k}\":"))? + k.len() + 3;
+        let r = &t[i..];
+        r[..r.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(r.len())].parse().ok()
+    };
+    // as the Android Auto model: not older than 30 s, unless the source only sends on change (3D-High cluster)
+    let on_change = t.contains("\"SOC_SRC\":\"3DH");
+    if num("SOC_AGE").is_some_and(|a| a < 0.0 || (!on_change && a > 30_000.0)) {
+        return None;
+    }
+    (num("SOC_OK") == Some(1.0)).then(|| num("SOC")).flatten().filter(|p| (0.0..=100.0).contains(p))
 }
 
 const FOLLOW_EVERY: Duration = Duration::from_secs(5);
@@ -130,8 +276,8 @@ pub fn with_models(mut frame: Vec<u8>) -> Vec<u8> {
     if frame.len() < 6 || frame[..2] != [0x40, 0x40] || u16::from_be_bytes([frame[4], frame[5]]) != STATUS_UPDATE {
         return frame;
     }
-    let charging = charging_for(frame_max_wh(&frame));
-    for (id, json) in [(CHARGING_MODEL, charging.as_str()), (CONSUMPTION_MODEL, CONSUMPTION)] {
+    let (charging, consumption) = (charging_for(frame_max_wh(&frame)), consumption());
+    for (id, json) in [(CHARGING_MODEL, charging.as_str()), (CONSUMPTION_MODEL, consumption.as_str())] {
         let mut text = json.as_bytes().to_vec();
         text.push(0);
         put_param(&mut frame, id, &text);
@@ -160,6 +306,59 @@ impl<C: ControlChannel + Send> ControlChannel for EvChannel<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // cars.json through cars_gen.rs: the same choice as the Android Auto model's
+    #[test]
+    fn car_profiles() {
+        let p = pick("AX", "", 0);
+        assert_eq!((p.id, p.battery_wh), ("inster-lr", 49_000));
+        assert_eq!(plugs_for(Some(&p)), "Combo2:80000,Mennekes:10500".replace("80000", &p.dc_w.to_string()).replace("10500", &p.ac_w.to_string()));
+        assert!(p.dc_w < 150_000 && p.road_ratio < 1.0 && p.mass_ratio < 1.0);
+        assert_eq!(pick("AX", "", 42_000).id, "inster-sr");
+        assert_eq!(pick("", "0X55", 0).id, "inster-lr");
+        // the nominal size selects the usable capacity
+        let n = pick("NE", "", 72_600);
+        assert_eq!((n.id, n.battery_wh), ("ioniq5-lr-72600", 68_000));
+        // the reference car: every model byte as before
+        let r = pick("NE", "", 0);
+        assert_eq!((r.id, r.battery_wh), (REFERENCE, BATTERY_WH));
+        assert_eq!(consumption_for(Some(&r)), CONSUMPTION);
+        assert_eq!(plugs_for(None), PLUGS);
+        assert_eq!(charging_with(None, None), CHARGING);
+        assert_eq!(charging_with(None, Some(BATTERY_WH)), CHARGING);
+        // an unknown car: the fallback entry, reference consumption
+        let f = pick("ZZ", "0xff", 0);
+        assert_eq!(f.id, "fallback");
+        assert_eq!(consumption_for(Some(&f)), CONSUMPTION);
+    }
+
+    #[test]
+    fn inster_models() {
+        let p = pick("AX", "", 0);
+        let c: serde_json::Value = serde_json::from_str(&charging_with(Some(&p), Some(p.battery_wh))).unwrap();
+        let vp = &c["vehicle_parameters"];
+        let e: Vec<u64> = vp["vehicle_energy_axis_wh"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        let w: Vec<u64> = vp["vehicle_charge_axis_w"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        assert_eq!((e.len(), w.len(), *e.last().unwrap()), (11, 11, 49_000));
+        assert!(e.windows(2).all(|x| x[0] < x[1]));
+        // the car's own DC curve: never above its peak, tapering at the top
+        assert!(w.iter().all(|&x| x > 0 && x <= u64::from(p.dc_w) + 5_000) && w[10] < w[1]);
+        let k: serde_json::Value = serde_json::from_str(&consumption_for(Some(&p))).unwrap();
+        let r: serde_json::Value = serde_json::from_str(CONSUMPTION).unwrap();
+        let v = |j: &serde_json::Value| j["vehicle_parameters"]["vehicle_consumption_values_wh_per_m"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(v(&k).len(), 10);
+        assert!(v(&k).iter().zip(v(&r)).all(|(a, b)| *a < b && *a > 0.1));
+        assert!(k["vehicle_parameters"]["vehicle_altitude_gain_consumption_wh_per_m"].as_f64().unwrap() < 6.42);
+    }
+
+    #[test]
+    fn soc_from_the_can_state() {
+        assert_eq!(soc_from_can_json(r#"{"T":1,"SOC":63.5,"SOC_OK":1,"SOC_AGE":200}"#), Some(63.5));
+        assert_eq!(soc_from_can_json(r#"{"SOC":63.5,"SOC_OK":0}"#), None);
+        assert_eq!(soc_from_can_json(r#"{"SOC0":10,"X":1}"#), None);
+        assert_eq!(soc_from_can_json(r#"{"SOC":63.5,"SOC_OK":1,"SOC_AGE":45000}"#), None);
+        assert_eq!(soc_from_can_json(r#"{"SOC":63.5,"SOC_OK":1,"SOC_AGE":45000,"SOC_SRC":"3DH_x"}"#), Some(63.5));
+    }
     use iap2_csm::CsmMessage;
     use iap2_csm::messages::vehicle_status::VehicleStatusUpdate;
     use livi_helper_stack::vehicle::{Fuels, VehicleStatus};

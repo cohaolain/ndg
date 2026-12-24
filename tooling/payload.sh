@@ -148,6 +148,23 @@ NDG_DEBUG=$(sed -n 's/^NDG_DEBUG=\([01]\)$/\1/p' "$BCF" 2>/dev/null | head -n 1)
 NDG_FEATURES=$(sed -n 's/^NDG_FEATURES=\([a-z0-9 -]*\)$/\1/p' "$BCF" 2>/dev/null | head -n 1); [ -n "$NDG_FEATURES" ] || NDG_FEATURES=all
 feat(){ case " $NDG_FEATURES " in *" $1 "*|*" all "*) return 0;; esac; return 1; }
 echo "build: ${NDG_NAME:-?} ($NDG_BUILD) ver=${NDG_VER:-?} built=${NDG_BUILT:-?} debug_labels=$NDG_DEBUG modules: $NDG_FEATURES" >>"$L"
+# ---- STICK CHECK: is every file of this build here? (ndg-files.lst, written by ndgbuild.py; names only, never executed.)
+# An update that was cut short (stick pulled before the write finished) leaves scripts missing or empty: modules then
+# fail one by one with odd errors. Say so once, here, and on the hub's Info page. Existence only: no file is read.
+# Checked on the stick only: the RAM copy holds a part of the build and inherits the result.
+_mfirst=; _mtot=0
+if [ "${NDG_RT:-0}" = 1 ]; then NDG_MISSING=${NDG_MISSING:-0}
+elif NDG_MISSING=0; [ -f "$CODE/ndg-files.lst" ]; then
+  while read -r _mf; do
+    case "$_mf" in ''|/*|*..*|*[!A-Za-z0-9._/-]*) continue;; esac
+    _mtot=$((_mtot + 1)); [ -s "$CODE/$_mf" ] || { NDG_MISSING=$((NDG_MISSING + 1)); [ -n "$_mfirst" ] || _mfirst=$_mf; }
+  done < "$CODE/ndg-files.lst"
+elif [ ! -s "$BCF" ]; then NDG_MISSING=1; _mfirst=ndg-build.conf; _mtot=1
+fi
+export NDG_MISSING
+if [ "$NDG_MISSING" -gt 0 ] && [ "${NDG_RT:-0}" != 1 ]; then
+  echo "STICK INCOMPLETE: $NDG_MISSING of $_mtot files of this build are missing or empty (first: $_mfirst). The update was not written completely: install the build again and eject the stick safely. Modules may fail below." >>"$L"
+fi
 
 # USER SETTINGS: <stick>/ndg-settings.conf, edited from the hub. Created from ndg-settings.default.conf (generated per
 # build) on first plug. KEY=digits only (never sourced). Copy in /tmp/.ndg_settings.conf.
@@ -460,7 +477,7 @@ if [ -f /run/.ndg_cp_fw/also.list ] && [ ! -f /run/iap2bt/also.done ] && [ -f "$
 _fj=""; for _f in $NDG_FEATURES; do case " $_drop " in *" $_f "*) continue;; esac; _fj="${_fj:+$_fj,}\"$_f\""; done
 _dj=""; for _f in $NDG_DEBUG_MODULES; do _dj="${_dj:+$_dj,}\"$_f\""; done
 _uj=""; for _f in $NDG_UNTESTED_MODULES; do _uj="${_uj:+$_uj,}\"$_f\""; done
-printf '{"build":"%s","name":"%s","ver":"%s","built":"%s","debug":%s,"features":[%s],"dbgmods":[%s],"untmods":[%s],"car":"%s","inster":%s}\n' "$NDG_BUILD" "$NDG_NAME" "$NDG_VER" "$NDG_BUILT" "$NDG_DEBUG" "$_fj" "$_dj" "$_uj" "$_ct" "$INSTER" > /tmp/.ndg_build.json.tmp && mv -f /tmp/.ndg_build.json.tmp /tmp/.ndg_build.json
+printf '{"build":"%s","name":"%s","ver":"%s","built":"%s","debug":%s,"features":[%s],"dbgmods":[%s],"untmods":[%s],"car":"%s","inster":%s,"missing":%s}\n' "$NDG_BUILD" "$NDG_NAME" "$NDG_VER" "$NDG_BUILT" "$NDG_DEBUG" "$_fj" "$_dj" "$_uj" "$_ct" "$INSTER" "${NDG_MISSING:-0}" > /tmp/.ndg_build.json.tmp && mv -f /tmp/.ndg_build.json.tmp /tmp/.ndg_build.json
 stamp "car identity + build json written"
 [ -f "$CODE/modules/core/switch-build.sh" ] && sh "$CODE/modules/core/switch-build.sh" status >>"$L" 2>&1   # builds on this stick -> /tmp/.ndg_builds.json
 echo "$HERE/recordings" > /tmp/.ndg_rec_dir   # recordings/can|screen/<ts>/

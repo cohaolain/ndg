@@ -35,7 +35,7 @@ Item {
     NdgCard {
         x: 0; y: 326; width: 760; height: 262; title: "This stick"
         Column { x: 0; y: 0; width: parent.width; spacing: 2
-            NdgRow { label: "Build"; value: pg.bj ? ((pg.bj.name || "?") + (pg.bj.ver ? " · " + pg.bj.ver : "") + (pg.bj.built ? " · built " + pg.bj.built : "")) : "unknown (older stick)"; vsize: 20 }
+            NdgRow { label: "Build"; value: pg.bj ? ((pg.bj.missing > 0 ? "UPDATE INCOMPLETE (" + pg.bj.missing + " files missing): install again · " : "") + (pg.bj.name || "?") + (pg.bj.ver ? " · " + pg.bj.ver : "") + (pg.bj.built ? " · built " + pg.bj.built : "")) : "unknown (older stick)"; vsize: 20 }
             NdgRow { label: "Car"; value: pg.sup ? (pg.sup.name + (pg.sup.car ? " (" + pg.sup.car + ")" : "") + " · " + (pg.sup.class === "inster" ? "tested" : (pg.sup.class === "unknown" ? "not identified: untested" : "untested: see NDG Settings"))) : (!pg.bj ? "--" : (pg.bj.car || "type unknown")); vsize: 20 }
             NdgRow { label: "Head-unit software"; value: pg.sup && pg.sup.fw ? pg.sup.fw + (pg.sup.fwok === 1 ? " · recommended" : (pg.sup.fwok === 2 ? (pg.sup.fwt === "try" ? " · community-tested: " : " · expected: ") + (pg.sup.fwn || "") : " · not a validated build: the in-app patches switch themselves off")) : "--"; valueColor: pg.sup && (pg.sup.fwok === 0 || pg.sup.fwt === "try") ? "#D9A441" : "#E6E8EA"; vsize: 18 }
         }

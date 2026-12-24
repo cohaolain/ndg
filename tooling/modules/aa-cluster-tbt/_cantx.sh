@@ -62,7 +62,7 @@ kill_hold(){
 # stop the AA turn-by-turn follower (CANService nav-follow): SIGTERM -> it sends the 0x115 CLEAR itself and exits; wait <= 4 s
 FOLLOWPID=/tmp/.ndg_cantx.follow.pid
 follow_pid(){ p=$(cat "$FOLLOWPID" 2>/dev/null); [ -n "$p" ] || return 1
-  case "$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in *CANService*nav-follow*) echo "$p"; return 0;; esac; rm -f "$FOLLOWPID"; return 1; }
+  case "$({ tr '\0' ' ' < /proc/$p/cmdline; } 2>/dev/null)" in *CANService*nav-follow*) echo "$p"; return 0;; esac; rm -f "$FOLLOWPID"; return 1; }
 kill_follow(){
   p=$(follow_pid) || return 0
   note "stopping the AA turn-by-turn follower pid $p (it clears the cluster on exit)"; kill -TERM "$p" 2>/dev/null

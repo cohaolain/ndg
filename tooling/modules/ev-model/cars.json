@@ -6,6 +6,7 @@
   "Keys left out of a variant take the 'defaults' (the Inster's estimates). curve_kw = DC charger output kW per display-SoC % 0..100 (101 values) for a pack of curve_ref_wh; omit it when unknown (Maps then shows charge time as unknown).",
   "source: tested (checked on a car) / community / estimate. Add or fix a car by a pull request with a published source.",
   "nominal_wh = the pack's nominal size (its label), where capacity_wh is the energy per 100 displayed %: a setting equal to nominal_wh selects capacity_wh, and with the live values on the capacity is nominal_wh x the battery's state of health when the car reports it.",
+  "wh_per_km (optional, CarPlay / Apple Maps only): the car's typical consumption. The bridge's consumption model is the IONIQ 5 77.4 kWh one (180 Wh/km); with this key its per-speed values are scaled by wh_per_km / 180 and its altitude terms by mass. Without it the reference model is sent unchanged.",
   "Only used with the live values on (untested, TRY_UNTESTED=1): aux_w_at_c = auxiliary power (climate + 12 V) by outside temperature, [degC, W] points; road_cold = {a_n, c, full_c, none_c}: road load A / C in the cold, all of it at full_c and below, none from none_c up."
  ],
  "defaults": {
@@ -48,6 +49,7 @@
     {
      "id": "inster-lr",
      "name": "Hyundai Inster Long Range (49 kWh)",
+     "wh_per_km": 150,
      "source": "tested",
      "verified": 1,
      "default": 1,
@@ -62,6 +64,7 @@
     {
      "id": "inster-sr",
      "name": "Hyundai Inster Standard Range (42 kWh)",
+     "wh_per_km": 145,
      "source": "estimate",
      "verified": 0,
      "default": 0,

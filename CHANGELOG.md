@@ -102,6 +102,17 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **No Bluetooth search for an absent second phone during a wireless session** (untested, off by default: needs
   "Untested features"). From addioCable: the head unit's Bluetooth auto-connect is paused while a phone is connected
   over Wi-Fi and switched back on when the session is lost or ends.
+- **One car file for Google Maps and Apple Maps** (the CarPlay side is untested, off by default: needs "Untested
+  features"; `CP_EV=0` keeps it off). `tooling/modules/ev-model/cars.json` now also builds the CarPlay bridge's car table
+  (`gen_cars.py` writes `cars_gen.rs` next to `cars_gen.h`). The bridge picks the car as the Android Auto model does
+  (car type, else PVV, then the battery size setting) and gives Apple Maps that car's battery size, plug powers and DC
+  charging curve, and the charge level from the car. Its consumption model stays the IONIQ 5 one unless the car's entry
+  has the new optional `wh_per_km` (set for the Inster from its rated consumption: an estimate). Before, the bridge had
+  one hard-coded IONIQ 5 77.4 kWh profile and sent no EV data at all.
+- **The stick says when an update was cut short.** Each build lists its files (`ndg-files.lst`); at every plug NDG checks
+  that they are all on the stick. If some are missing or empty (the stick was pulled before the copy finished),
+  `session.log` gets one "STICK INCOMPLETE" line with the count and the first missing file, and the hub's Info page shows
+  "UPDATE INCOMPLETE … install again" in the Build row. Modules used to fail one by one with unrelated-looking errors.
 - **EV model: live values for Google Maps** (untested, off by default: needs "Untested features"; `AA_EV_LIVE=0` keeps
   them off). After addioCable. With the switch off the model sent is byte for byte the old one.
   - The measured outside and battery temperature and whether the climate is running; a value the car has not reported
@@ -308,6 +319,9 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **SSH on the projection hotspot** can be switched on again. Its switch never saved (the setting had no allowed
   values for the hub), and the Projection settings card stayed hidden when Show CAN ids was off. With Developer tools
   on, the switch is on the Android Auto page again as well as on Projection settings › Advanced.
+
+- The turn-by-turn follower's process check no longer writes a "No such file" line to the log when the follower has
+  already exited.
 
 #### Thanks
 

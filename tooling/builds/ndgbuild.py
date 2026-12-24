@@ -321,11 +321,15 @@ def assemble(bid, dest, quiet=False):
     gen["payloads/README.txt"] = ("Your own scripts go here: payloads/<name>.sh (plain /bin/sh, run as root from a RAM copy).\n"
                                  "They appear on the hub's Payloads page; \"# MENU-TITLE: ...\" and \"# MENU-DESC: ...\" lines name them.\n"
                                  "NDG's own scripts live in modules/<module>/; a deploy never touches anything else in this folder.\n")
+    # ndg-files.lst below: every non-empty file of this build, for payload.sh's check that the stick holds a complete copy
     for rel, txt in gen.items():
         p = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w", encoding="utf-8").write(txt)
         written[rel] = md5(txt.encode("utf-8"))
+    lst = "".join(r + "\n" for r in sorted(written) if os.path.getsize(os.path.join(dest, r)) > 0 and r == r.strip() and " " not in r)
+    open(os.path.join(dest, "ndg-files.lst"), "w", encoding="utf-8").write(lst)
+    written["ndg-files.lst"] = md5(lst.encode("utf-8"))
     for p in pages + cards:
         if "homescreen-pages/" + p["p"] not in written:
             fail.append("page/card %s (module %s) is not in that module's files" % (p["p"], p["m"]))

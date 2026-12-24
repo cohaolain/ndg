@@ -175,3 +175,16 @@ ndg_aa_native), the hotspot radio settings (projection-ap.sh `radio_pre`) and th
   - cpaac's `snd_pcm_delay` smoothing applies to every handle in AppProjection, Android Auto's too if it calls it.
   - The upmix reads the playback device at AudioStreamContext +0x80 (guarded by a vtable check); the pooled 48 kHz
     devices being 2-channel is addioCable's claim, not checked here.
+
+## Apple Maps EV data from cars.json (untested)
+
+The CarPlay bridge now takes the car from `ev-model/cars.json` (`CP_EV`, with Untested features). To check on a car:
+the bridge log's "ev: car … battery … plugs …" line, that Apple Maps offers charging stops with a sensible arrival
+charge, and that the charge level follows the car. Open points: the consumption model is the IONIQ 5 table scaled by
+`wh_per_km` (only the Inster has one; the 10 values' speed axis is not known, so a car's own road load cannot be used
+yet); cars without a curve keep the IONIQ 5 charging powers; plugs are always CCS2 + Type 2.
+
+## Stick check
+
+`ndg-files.lst` is an existence / non-empty check only (no sizes or hashes: reading every file from the stick at each
+plug costs boot time). A file cut short but not empty is not caught. Consider a size check for the scripts alone.

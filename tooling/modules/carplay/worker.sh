@@ -223,7 +223,16 @@ sec "CarPlay: launch iAP2 accessory worker"
   echo "mfi_dev=/dev/i2c-1"
   echo "mfi_addr=0x10"
   echo "airplay_ports=7000"
-  echo "ev=0"
+  # Apple Maps EV routing (UNTESTED: only with TRY_UNTESTED=1; CP_EV=0 keeps it off): battery size, plugs, charging
+  # curve and consumption come from ev-model/cars.json (the Android Auto model's file) by the car type / PVV; the
+  # charge level is read from ndg_canrx's RAM state. No car data in the log beyond the profile id.
+  if [ "$(sv CP_EV)" != 0 ] && [ "$(sv TRY_UNTESTED)" = 1 ] && ! grep -q '^EV_MODEL_OK=0' /tmp/.ndg_car.conf 2>/dev/null; then
+    echo "ev=1"
+    echo "ev_cartype=$(sed -n 's/^CARTYPE=\([A-Za-z0-9]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | tail -n 1)"
+    echo "ev_pvv=$(sed -n 's/^PVV=\([A-Za-z0-9]*\)$/\1/p' /tmp/.ndg_car.conf 2>/dev/null | tail -n 1)"
+    echo "ev_cap_wh=$(sv AA_EV_CAP_WH)"
+    echo "ev_soc_file=/tmp/.ndg_can.json"
+  else echo "ev=0"; fi
   echo "hud_tty="   # the binary ignores any UART path anyway (iap2bt/NOTICE-upstream.md); cluster frames only via CANService
   echo "hud_own="
   # RAM guidance record for CANService nav-follow (CarPlay -> cluster, CP_CLUSTER_TBT=1 + TRY_UNTESTED=1): the phone's

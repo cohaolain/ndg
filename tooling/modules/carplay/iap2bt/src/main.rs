@@ -145,7 +145,7 @@ fn identity(c: &conf::Conf) -> Identity {
         ssid: c.ssid.clone(),
         bt_mac: c.bt_mac,
         fuels: Fuels { electric: true, ..Default::default() },
-        plugs: if c.ev { Plugs::parse(ev::PLUGS) } else { Plugs::default() },
+        plugs: if c.ev { Plugs::parse(&ev::plugs()) } else { Plugs::default() },
         theme: None,
     }
 }
@@ -706,7 +706,7 @@ async fn run(c: conf::Conf) {
         // a fixed charge from the config, else the car's last one and then every change of it
         let live = c.ev_soc.is_none().then(|| ev::read_soc(&c.ev_soc_file)).flatten();
         let st = ev::status(c.ev_soc.or(live), c.ev_range);
-        log!("ev: EV routing on - plugs {}, charge {}, status {st}", ev::PLUGS, match (c.ev_soc, live) {
+        log!("ev: EV routing on - plugs {}, charge {}, status {st}", ev::plugs(), match (c.ev_soc, live) {
             (Some(_), _) => "fixed from the config".to_string(),
             (None, Some(_)) => format!("last seen on the bus ({})", c.ev_soc_file),
             (None, None) => format!("not yet seen ({} empty)", c.ev_soc_file),
@@ -1596,6 +1596,10 @@ async fn main() {
         }
     };
     log!("config: {c:?}");
+    if c.ev && !(c.ev_cartype.is_empty() && c.ev_pvv.is_empty() && c.ev_cap_wh == 0) {
+        let p = ev::select(&c.ev_cartype, &c.ev_pvv, c.ev_cap_wh);
+        log!("ev: car {} ({}), battery {} Wh, plugs {}", p.id, p.why, p.battery_wh, ev::plugs());
+    }
     let _ = CONF.set(c.clone());
 
     match mode {

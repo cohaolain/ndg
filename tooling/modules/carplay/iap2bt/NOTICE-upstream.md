@@ -97,6 +97,14 @@ Hyundai / LG / Apple files (the car's `vbtd`, `libCarPlayAppFramework.so`, GStre
 copied into the repository or the stick; the shim is built against Debian's glibc and loads the car's own
 framework at run time.
 
+### NDG's own change: the car from cars.json (2026-12-24)
+
+- `src/cars_gen.rs` is generated from `tooling/modules/ev-model/cars.json` by `gen_cars.py` (do not edit it).
+- `ev.rs`: `select()` picks the car (config keys `ev_cartype`, `ev_pvv`, `ev_cap_wh`); battery size, plug powers, the
+  charging model's power axis and (with `wh_per_km`) the consumption model come from that entry. Without those keys
+  every byte is as before (the IONIQ 5 77.4 kWh reference). `read_soc` also reads NDG's CAN state file.
+- Untested on a car; `worker.sh` only sets `ev=1` with Untested features on.
+
 ## Ported later from addioCable (2026-12-24): cpaac.c
 
 Hand-ported into `../cpaac/cpaac.c` from upstream `vendor/cpaac.c` (nothing else from these commits):

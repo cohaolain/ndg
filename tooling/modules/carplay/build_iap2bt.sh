@@ -16,6 +16,8 @@ JOBS=${IAP2BT_JOBS:-4}
 TMO=${IAP2BT_TIMEOUT:-1800}
 TARGET=x86_64-unknown-linux-musl
 mkdir -p "$(dirname "$OUT")"
+# the car table (src/cars_gen.rs) comes from ev-model/cars.json; refresh it when python3 is here (it is checked in)
+[ "${IAP2BT_IN_DOCKER:-0}" = 1 ] || ! command -v python3 >/dev/null 2>&1 || python3 -I "$ROOT/tooling/modules/ev-model/gen_cars.py" >/dev/null || exit 1
 
 if [ "${IAP2BT_IN_DOCKER:-0}" != 1 ] && ! command -v cargo >/dev/null 2>&1; then
   command -v docker >/dev/null 2>&1 || { echo "iap2bt: needs cargo (stable + $TARGET) or docker" >&2; exit 1; }

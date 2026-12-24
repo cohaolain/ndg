@@ -67,6 +67,10 @@ pub struct Conf {
     pub ev_range: Option<u16>,
     /// the charge from the car (0x2FC), written by the bridge script's DLT keeper
     pub ev_soc_file: String,
+    /// the car for cars.json (ev.rs `select`): MICOM car type, PVV, and the hub's battery size in Wh (0 = auto)
+    pub ev_cartype: String,
+    pub ev_pvv: String,
+    pub ev_cap_wh: u32,
 }
 
 impl Conf {
@@ -158,6 +162,9 @@ impl Conf {
                 s => Some(s.parse().map_err(|_| "bad ev_range")?),
             },
             ev_soc_file: get("ev_soc_file", ""),
+            ev_cartype: get("ev_cartype", ""),
+            ev_pvv: get("ev_pvv", ""),
+            ev_cap_wh: get("ev_cap_wh", "0").trim().parse().unwrap_or(0),
             link_max_packet: get("link_max_packet", "1024").parse().map_err(|_| "bad link_max_packet")?,
             link_rto_ms: get("link_rto_ms", "3000").parse().map_err(|_| "bad link_rto_ms")?,
             link_retries: get("link_retries", "10").parse().map_err(|_| "bad link_retries")?,
