@@ -17,8 +17,12 @@
 //!   lanes     "shape[*][+shape[*]]|..." per lane, left to right, Android Auto LaneDirection shapes (1 straight,
 //!             2/3 slight L/R, 4/5 L/R, 6/7 sharp L/R, 8/9 U-turn L/R), '*' = a shape the phone recommends;
 //!             "!" = the phone's lanes cannot be shown (> 8 lanes, or a lane with 0 or > 3 shapes); "" = none,
-//!   disp_e3 / disp_unit  the distance the phone displays x1000 and its unit (1 m, 2 km, 3 km with a
-//!             decimal, 4 mi, 5 mi with a decimal, 6 ft, 7 yd; -1 unknown),
+//!   disp_e3 / disp_unit  the distance the phone displays x1000 and its unit in the Android Auto numbering
+//!             (1 m, 2 km, 3 km with a decimal, 4 mi, 5 mi with a decimal, 7 yd; -1 unknown). The phone's own
+//!             unit field is Apple's 0-based RouteGuidanceDisplayUnits (0 km, 1 mi, 2 m, 3 yd, 4 ft), mapped
+//!             in `display`. Feet are given as yards (the cluster has none). When the phone sends metres and
+//!             a unit but no text, the metres are given in that unit, small values in the built-in nav's
+//!             steps of 10 (`rounded`),
 //!   mv2 / angle2 / d2_m, mv3 / angle3 / d3_m  the two maneuvers after the next one (d = metres between),
 //!   seq / end (write counter, equal when the record is whole), M (monotonic ms), T (wall-clock ms).
 //! When guidance ends: {"src":"carplay","active":0,"cleared":1,...} (no names). Written to <path>.tmp and
@@ -143,26 +147,158 @@ pub fn lanes(g: &LaneGuidanceInformation, left_hand: bool) -> String {
     out.join("|")
 }
 
-/// What the phone displays: ("1.3", km) -> (1300, 3); ("250", m) -> (250000, 1). iAP2 units:
-/// 0 km, 1 mi, 2 m, 3 yd, 4 ft. (-1, -1) when unknown.
-pub fn display(s: Option<&str>, unit: Option<u8>) -> (i64, i64) {
-    let (Some(s), Some(u)) = (s, unit) else { return (-1, -1) };
-    let t = s.trim().replace(',', ".");
-    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-    let Ok(v) = num.parse::<f64>() else { return (-1, -1) };
-    if !(0.0..=2_000_000.0).contains(&v) {
-        return (-1, -1);
+/// The unit the phone counts a distance in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PhoneUnit {
+    Km,
+    Miles,
+    Meters,
+    Yards,
+    Feet,
+}
+
+const M_PER_MILE: f64 = 1609.344;
+const M_PER_YARD: f64 = 0.9144;
+const M_PER_FOOT: f64 = 0.3048;
+/// from here (about 995 yd) yards would need four digits: miles
+const YARDS_MAX_M: u32 = 910;
+
+impl PhoneUnit {
+    /// Apple iAP2 RouteGuidanceDisplayUnits (0x5201 params 9 and 12, 0x5202 param 7): 0 km, 1 mi, 2 m,
+    /// 3 yd, 4 ft. NOT Android Auto's unit numbers (1 m, 2/3 km, 4/5 mi, 6 ft, 7 yd): read as those, a
+    /// UK / US iPhone's miles (1) and yards (3) would come out as metres and kilometres.
+    pub fn from_iap2(u: u8) -> Option<PhoneUnit> {
+        match u {
+            0 => Some(PhoneUnit::Km),
+            1 => Some(PhoneUnit::Miles),
+            2 => Some(PhoneUnit::Meters),
+            3 => Some(PhoneUnit::Yards),
+            4 => Some(PhoneUnit::Feet),
+            _ => None,
+        }
     }
-    let dec = num.contains('.');
-    let du = match u {
-        0 => if dec { 3 } else { 2 },
-        1 => if dec { 5 } else { 4 },
-        2 => 1,
-        3 => 7,
-        4 => 6,
-        _ => return (-1, -1),
+
+    /// The unit a distance text ends in ("200 yd", "0.5 mi", "1.2 km"), if it names one.
+    fn from_suffix(tail: &str) -> Option<PhoneUnit> {
+        match tail {
+            "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(PhoneUnit::Km),
+            "mi" | "mile" | "miles" => Some(PhoneUnit::Miles),
+            "m" | "meter" | "meters" | "metre" | "metres" => Some(PhoneUnit::Meters),
+            "yd" | "yds" | "yard" | "yards" => Some(PhoneUnit::Yards),
+            "ft" | "foot" | "feet" => Some(PhoneUnit::Feet),
+            _ => None,
+        }
+    }
+}
+
+/// Small distances (metres or yards) in the built-in navigation's steps: ..., 30, 20, 10, 5, 0.
+pub fn quantize_small(v: u32) -> u32 {
+    match v {
+        0..=2 => 0,
+        3..=7 => 5,
+        _ => v.saturating_add(5) / 10 * 10,
+    }
+}
+
+/// A distance text of the phone -> (value x1000, record unit, the phone's unit): ("1.3", km) ->
+/// (1300, 3, Km); ("250", m) -> (250000, 1, Meters). A unit the text itself names wins over `unit`;
+/// with neither, a bare number that is the metres in miles or in kilometres (from 600 m) says which.
+/// Feet become yards in steps of 10. None when the text has no usable number or no unit can be told.
+pub fn shown(s: &str, unit: Option<PhoneUnit>, dist_m: Option<u32>) -> Option<(i64, i64, PhoneUnit)> {
+    let t = s.trim();
+    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
+    if !num.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let rev: String = t.chars().rev().take_while(char::is_ascii_alphabetic).collect();
+    let tail: String = rev.chars().rev().collect::<String>().to_ascii_lowercase();
+    let decimal = num.replace(',', ".");
+    let ratio = || {
+        let v = decimal.parse::<f64>().ok().filter(|v| *v > 0.2)?;
+        let r = f64::from(dist_m.filter(|d| *d >= 600)?) / v;
+        if (1350.0..=1900.0).contains(&r) {
+            Some(PhoneUnit::Miles)
+        } else if (850.0..=1150.0).contains(&r) {
+            Some(PhoneUnit::Km)
+        } else {
+            None
+        }
     };
-    ((v * 1000.0).round() as i64, du)
+    let u = PhoneUnit::from_suffix(&tail).or(unit).or_else(ratio)?;
+    let (v, dec) = match u {
+        // whole numbers only: a '.' or ',' in them groups thousands ("1,000 ft")
+        PhoneUnit::Meters | PhoneUnit::Yards | PhoneUnit::Feet => {
+            (num.replace(['.', ','], "").parse::<f64>().ok()?, false)
+        }
+        PhoneUnit::Km | PhoneUnit::Miles => (decimal.parse::<f64>().ok()?, decimal.contains('.')),
+    };
+    if !(0.0..=2_000_000.0).contains(&v) {
+        return None;
+    }
+    let e3 = (v * 1000.0).round() as i64;
+    Some(match u {
+        PhoneUnit::Km => (e3, if dec { 3 } else { 2 }, u),
+        PhoneUnit::Miles => (e3, if dec { 5 } else { 4 }, u),
+        PhoneUnit::Meters => (e3, 1, u),
+        PhoneUnit::Yards => (e3, 7, u),
+        PhoneUnit::Feet => {
+            let yd = (v * M_PER_FOOT / M_PER_YARD).round().min(2_000_000.0) as u32;
+            (i64::from(quantize_small(yd)) * 1000, 7, u)
+        }
+    })
+}
+
+/// Metres in the phone's unit, for when it sends no text: (value x1000, record unit). Metric: metres in
+/// steps of 10 below 1 km (at most 990), else km with one decimal. Imperial: miles with one decimal when
+/// the phone counts in miles, or from about 995 yd; else yards in steps of 10 (at most 990).
+pub fn rounded(dist_m: u32, unit: PhoneUnit) -> (i64, i64) {
+    match unit {
+        PhoneUnit::Meters | PhoneUnit::Km => {
+            if dist_m < 1000 {
+                (i64::from(quantize_small(dist_m).min(990)) * 1000, 1)
+            } else {
+                (i64::from(dist_m / 100) * 100, 3)
+            }
+        }
+        PhoneUnit::Yards | PhoneUnit::Feet if dist_m < YARDS_MAX_M => {
+            let yd = (f64::from(dist_m) / M_PER_YARD).round() as u32;
+            (i64::from(quantize_small(yd).min(990)) * 1000, 7)
+        }
+        _ => ((f64::from(dist_m) / (M_PER_MILE / 10.0)).round() as i64 * 100, 5),
+    }
+}
+
+/// Whether a distance text kept from an earlier update still fits the metres now: within one step of
+/// what it shows (0.1 or 1 km / mile; a quarter of the distance, at least 20 m, for metres and yards).
+pub fn agrees(disp: (i64, i64), dist_m: u32) -> bool {
+    let (per, step) = match disp.1 {
+        1 => (1.0, None),
+        2 => (1000.0, Some(1000.0)),
+        3 => (1000.0, Some(100.0)),
+        4 => (M_PER_MILE, Some(M_PER_MILE)),
+        5 => (M_PER_MILE, Some(M_PER_MILE / 10.0)),
+        6 => (M_PER_FOOT, None),
+        7 => (M_PER_YARD, None),
+        _ => return false,
+    };
+    let d = f64::from(dist_m);
+    let tol = step.unwrap_or((d / 4.0).max(20.0));
+    (disp.0 as f64 / 1000.0 * per - d).abs() <= tol
+}
+
+/// What the phone displays, from one update alone: its text (`shown`) with the iAP2 unit field, else the
+/// metres in that unit (`rounded`); (-1, -1) when neither can be told. hud.rs does the same across
+/// updates (it keeps the text and the unit); this form is for the tests.
+#[cfg(test)]
+pub fn display(s: Option<&str>, unit: Option<u8>, dist_m: Option<u32>) -> (i64, i64) {
+    let u = unit.and_then(PhoneUnit::from_iap2);
+    if let Some((e3, code, _)) = s.and_then(|s| shown(s, u, dist_m)) {
+        return (e3, code);
+    }
+    match (dist_m, u) {
+        (Some(d), Some(u)) => rounded(d, u),
+        _ => (-1, -1),
+    }
 }
 
 fn side(mv: i64) -> &'static str {
@@ -394,12 +530,72 @@ mod tests {
 
     #[test]
     fn displayed_distance() {
-        assert_eq!(display(Some("1.3"), Some(0)), (1300, 3));
-        assert_eq!(display(Some("12"), Some(0)), (12000, 2));
-        assert_eq!(display(Some("250"), Some(2)), (250000, 1));
-        assert_eq!(display(Some("0,5"), Some(1)), (500, 5));
-        assert_eq!(display(None, Some(2)), (-1, -1));
-        assert_eq!(display(Some("x"), Some(2)), (-1, -1));
+        assert_eq!(display(Some("1.3"), Some(0), None), (1300, 3));
+        assert_eq!(display(Some("12"), Some(0), None), (12000, 2));
+        assert_eq!(display(Some("250"), Some(2), None), (250000, 1));
+        assert_eq!(display(Some("0,5"), Some(1), None), (500, 5));
+        assert_eq!(display(None, Some(2), None), (-1, -1));
+        assert_eq!(display(Some("x"), Some(2), None), (-1, -1));
+        assert_eq!(display(Some("250"), None, Some(250)), (-1, -1), "no unit and nothing to tell it by");
+    }
+
+    #[test]
+    fn iphone_units_are_apples_zero_based_numbers_not_android_autos() {
+        // record units: 1 m, 2 km, 3 km with a decimal, 4 mi, 5 mi with a decimal, 7 yd
+        assert_eq!(PhoneUnit::from_iap2(0), Some(PhoneUnit::Km));
+        assert_eq!(PhoneUnit::from_iap2(1), Some(PhoneUnit::Miles));
+        assert_eq!(PhoneUnit::from_iap2(2), Some(PhoneUnit::Meters));
+        assert_eq!(PhoneUnit::from_iap2(3), Some(PhoneUnit::Yards));
+        assert_eq!(PhoneUnit::from_iap2(4), Some(PhoneUnit::Feet));
+        assert_eq!(PhoneUnit::from_iap2(5), None);
+        // a UK / US iPhone: unit 1 is miles (Android Auto's 1 is metres), unit 3 is yards (there: km)
+        assert_eq!(display(Some("0.5"), Some(1), Some(805)), (500, 5));
+        assert_eq!(display(Some("12"), Some(1), Some(19312)), (12000, 4));
+        assert_eq!(display(Some("170"), Some(3), Some(153)), (170_000, 7));
+        // a unit the text names wins over the field, also with a no-break space before it
+        assert_eq!(display(Some("200\u{a0}yd"), None, Some(183)), (200_000, 7));
+        assert_eq!(display(Some("0.5 mi"), Some(0), Some(805)), (500, 5));
+        assert_eq!(display(Some("1.2 km"), None, None), (1200, 3));
+        assert_eq!(display(Some("90\u{a0}m"), None, None), (90_000, 1));
+        // a bare number and no unit field: the metres say whether it is miles or kilometres
+        assert_eq!(display(Some("1.0"), None, Some(1609)), (1000, 5));
+        assert_eq!(display(Some("1.6"), None, Some(1609)), (1600, 3));
+        assert_eq!(display(Some("300"), None, Some(300)), (-1, -1));
+        // feet: yards in steps of 10 (the cluster has no feet); a thousands separator is not a decimal
+        assert_eq!(display(Some("500 ft"), None, None), (170_000, 7));
+        assert_eq!(display(Some("1,000"), Some(4), None), (330_000, 7));
+        assert_eq!(display(Some("1.000"), Some(2), None), (1_000_000, 1));
+    }
+
+    #[test]
+    fn small_distances_round_in_the_built_in_navs_steps() {
+        assert_eq!([0, 2, 3, 5, 7, 8, 14, 15, 103, 247, 996].map(quantize_small), [0, 0, 5, 5, 5, 10, 10, 20, 100, 250, 1000]);
+        assert_eq!(quantize_small(u32::MAX) % 10, 0);
+        // the phone sent metres and a unit but no text
+        assert_eq!(display(None, Some(2), Some(153)), (150_000, 1));
+        assert_eq!(display(None, Some(2), Some(4)), (5000, 1));
+        assert_eq!(display(None, Some(2), Some(1)), (0, 1));
+        assert_eq!(display(None, Some(0), Some(996)), (990_000, 1), "never four digits of metres");
+        assert_eq!(display(None, Some(0), Some(1349)), (1300, 3));
+        assert_eq!(display(None, Some(2), Some(12_345)), (12_300, 3));
+        assert_eq!(display(None, Some(3), Some(153)), (170_000, 7), "167.3 yd -> 170 yd");
+        assert_eq!(display(None, Some(3), Some(152)), (170_000, 7), "1 m of GPS jitter does not tick");
+        assert_eq!(display(None, Some(4), Some(247)), (270_000, 7));
+        assert_eq!(display(None, Some(3), Some(950)), (600, 5), "past 995 yd: miles");
+        assert_eq!(display(None, Some(1), Some(805)), (500, 5));
+        assert_eq!(display(None, Some(1), Some(1931)), (1200, 5));
+        assert_eq!(display(None, Some(1), Some(50)), (0, 5), "the phone counts in miles: miles");
+    }
+
+    #[test]
+    fn a_kept_distance_text_must_still_fit_the_metres() {
+        assert!(agrees((250_000, 1), 262));
+        assert!(!agrees((250_000, 1), 100));
+        assert!(agrees((1300, 3), 1349) && agrees((1300, 3), 1250) && !agrees((1300, 3), 900));
+        assert!(agrees((500, 5), 760) && !agrees((500, 5), 300));
+        assert!(agrees((12_000, 2), 12_400) && !agrees((12_000, 2), 9000));
+        assert!(agrees((170_000, 7), 153) && !agrees((170_000, 7), 60));
+        assert!(agrees((10_000, 1), 0) && !agrees((-1, -1), 100));
     }
 
     #[test]

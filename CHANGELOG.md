@@ -102,6 +102,18 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 - **No Bluetooth search for an absent second phone during a wireless session** (untested, off by default: needs
   "Untested features"). From addioCable: the head unit's Bluetooth auto-connect is paused while a phone is connected
   over Wi-Fi and switched back on when the session is lost or ends.
+- **CarPlay fixes from addioCable** (CarPlay is untested on a car and stays behind "Untested features"):
+  - Navigation prompts and alert chimes no longer play at double speed or crash the projection app mid-drive: mono
+    prompt audio is converted to the stereo 48 kHz the car's device expects (`cpaac.noupmix` turns it off). No ALSA
+    parameter call is hooked, so Android Auto audio is not touched.
+  - Light / dark follows the car's own Day / Night theme, not the raw light sensor (`cpaac.theme`: vehicle, sensor,
+    dark, light).
+  - A dropped Wi-Fi session is forgotten before the head unit frees it, and the pairing session is kept alive while
+    in use (two crash fixes).
+  - Cluster directions: the turn the phone is counting down to is always the one shown, a "head to the route" step is
+    skipped, and a new route leaves no steps of the old one behind. An iPhone set to miles is passed on as miles and
+    yards, and the distance no longer drops out on updates that carry only metres.
+  - Apple Maps EV routing: the charging model's energy scale always matches the battery size sent with it.
 - **Android Auto start on firmware the table does not know** (with "Untested features"): the native helper finds what the
   wireless start needs at run time (the controller from its type information, the start slot by name, the structure
   layout checked against the head-unit library's own symbols) and refuses by itself if anything does not match. The

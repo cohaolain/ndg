@@ -165,5 +165,11 @@ ndg_aa_native), the hotspot radio settings (projection-ap.sh `radio_pre`) and th
   waiting for AP + IP + DHCP before inviting the phone (compare with S5-S8 first).
 - EV model: battery-health scaling, live heater / 12 V draw, measured outside temperature only, Apple Maps energy axis
   (E-GMP testers needed for most of it).
-- CarPlay (no iPhone session on our car yet): mono alert / navigation audio upmix and resampler, iAP2 miles / yards,
-  Google Maps turn order, "Calculating" stuck after a reroute.
+- CarPlay ports done 12-24 (audio upmix / resampler, theme, teardown, turn order, units), none run on a car. Open:
+  - iap2bt `ev.rs` hard-codes the IONIQ 5 77.4 kWh pack and plugs: wrong for the Inster and every other car. Take the
+    capacity / connectors from ev-model's `cars.json` profile.
+  - Small-distance rounding in steps of 10 and near-turn yards on 3D-High (addioCable fd944f9) belong in `ndg_cantx.c`
+    (`imp_disp`, `list_dist`, the near 0x4CC frame's unit byte). Shared with Android Auto's validated path: car test first.
+  - cpaac's `snd_pcm_delay` smoothing applies to every handle in AppProjection, Android Auto's too if it calls it.
+  - The upmix reads the playback device at AudioStreamContext +0x80 (guarded by a vtable check); the pooled 48 kHz
+    devices being 2-channel is addioCable's claim, not checked here.

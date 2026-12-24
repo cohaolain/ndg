@@ -350,15 +350,67 @@ struct Route {
     dist_to_maneuver: Option<u32>,
     /// NDG: what the phone displays for it (navrec.rs `display`)
     disp: Option<(i64, i64)>,
+    /// NDG: the last distance text the phone sent, parsed, and the unit it counts in (both are kept: the
+    /// phone leaves unchanged fields out of an update)
+    disp_shown: Option<(i64, i64)>,
+    disp_unit: Option<crate::navrec::PhoneUnit>,
     dist_remaining: Option<u32>,
     time_remaining: Option<u64>,
     road: Option<String>,
     dest: Option<String>,
+    /// the navigation app's name (0x5201 source name)
+    source: Option<String>,
     lane_index: Option<u16>,
     lanes_shown: bool,
     near: bool,
     maneuvers: BTreeMap<u16, RouteGuidanceManeuverUpdate>,
     lanes: BTreeMap<u16, LaneGuidanceInformation>,
+}
+
+impl Route {
+    fn is_google_maps(&self) -> bool {
+        self.source.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("google"))
+    }
+
+    /// The phone's current maneuver list without a leading "proceed to the route" stub (type 11) when a
+    /// real maneuver follows it (`[0, 1]` at a route start).
+    fn active_current(&self) -> &[u16] {
+        let mut s = self.current.as_slice();
+        while s.len() > 1 && self.maneuvers.get(&s[0]).and_then(|m| m.maneuver_type) == Some(11) {
+            s = &s[1..];
+        }
+        s
+    }
+
+    /// `(the maneuver to show, the index the "next" maneuvers follow)` (addioCable a98ba24).
+    /// The maneuver to show is always the first of the phone's list: it is the one the phone's distance
+    /// counts down to, in Apple Maps and in Google Maps (with no list but a distance, the first maneuver
+    /// known that is not the depart stub). Google Maps lists `[this turn, the next one]`, so the next
+    /// maneuvers follow the first index. Apple Maps lists the parts of one junction together (`[a, b]`,
+    /// each with a distance between) and goes on at `b + 1`, so there they follow the last index.
+    fn primary_and_list_base(&self, arrived: bool) -> (Option<u16>, Option<u16>) {
+        let active = self.active_current();
+        if let Some(&first) = active.first() {
+            let base = match active.last().copied() {
+                Some(last)
+                    if last > first
+                        && !self.is_google_maps()
+                        && self.maneuvers.get(&last).and_then(|m| m.distance_between).is_some() =>
+                {
+                    last
+                }
+                _ => first,
+            };
+            return (Some(first), Some(base));
+        }
+        if !arrived && self.dist_to_maneuver.is_some() {
+            let fallback = self.maneuvers.iter().find(|(_, m)| m.maneuver_type != Some(11))
+                .or_else(|| self.maneuvers.iter().next())
+                .map(|(&i, _)| i);
+            return (fallback, fallback);
+        }
+        (None, None)
+    }
 }
 
 pub struct Hud {
@@ -444,9 +496,9 @@ impl Hud {
             }
             return;
         }
-        let cur_i = r.current.first().copied();
+        let (cur_i, base) = r.primary_and_list_base(r.state == Some(2));
         let cur = cur_i.and_then(|i| r.maneuvers.get(&i));
-        let next = |k: u16| cur_i.and_then(|c| r.maneuvers.get(&c.saturating_add(k)));
+        let next = |k: u16| base.and_then(|c| c.checked_add(k)).and_then(|i| r.maneuvers.get(&i));
         let left_hand = cur.is_some_and(|m| m.driving_side == Some(1));
         let eta_hhmm = r.time_remaining.map_or(String::new(), |s| {
             let t = ((self.now_utc)() as i64 + s.min(i64::MAX as u64 / 2) as i64 + i64::from(self.tz_min) * 60).rem_euclid(86400);
@@ -500,9 +552,14 @@ impl Hud {
                 log!("hud: maneuver #{i} type {:?} side {:?} junction {:?} exit angle {:?} angles {:?} after {:?} \
                       between {:?} m lanes {:?}", m.maneuver_type, m.driving_side, m.junction_type, m.exit_angle,
                      m.junction_element_angles, m.after_maneuver_road_name, m.distance_between, m.linked_lane_guidance);
+                if i == 0 && self.route.state == Some(5) {
+                    // a new maneuver table during a re-route in place (state 5 with no 0 / 3 before it):
+                    // the old route's later indexes must not stay behind it
+                    self.route.maneuvers.clear();
+                }
                 self.route.maneuvers.insert(i, m);
+                let (cur, base) = self.route.primary_and_list_base(self.route.state == Some(2));
                 while self.route.maneuvers.len() > MAX_MANEUVERS {
-                    let cur = self.route.current.first().copied();
                     let evict_first = self.route.maneuvers.keys().next().copied()
                         .is_some_and(|first| cur.is_some_and(|c| first < c));
                     if evict_first {
@@ -511,7 +568,11 @@ impl Hud {
                         self.route.maneuvers.pop_last();
                     }
                 }
-                if !self.route.current.first().is_some_and(|&c| i >= c && i <= c.saturating_add(2)) {
+                let relevant = match (cur, base) {
+                    (Some(c), Some(b)) => i >= c && i <= b.saturating_add(2),
+                    _ => i <= 2 && self.route.dist_to_maneuver.is_some(),
+                };
+                if !relevant {
                     return;
                 }
             }
@@ -553,17 +614,54 @@ impl Hud {
         let r = &mut self.route;
         if m.state == Some(0) {
             *r = Route::default();
+        } else if m.state == Some(3) && r.state != Some(3) {
+            // a new route is being calculated: nothing of the route before it may stay. Not on state 5
+            // (re-routing): the phone leaves unchanged fields out of its updates, so one that goes back
+            // to state 1 on the same route carries no maneuver list and no distance (addioCable a98ba24)
+            r.maneuvers.clear();
+            r.lanes.clear();
+            r.current.clear();
+            r.dist_to_maneuver = None;
+            r.disp = None;
+            r.disp_shown = None;
+            r.near = false;
         }
+        let prev_primary = r.primary_and_list_base(r.state == Some(2)).0;
         let before = (r.state, r.current.clone(), r.lanes_shown, r.lane_index);
         r.state = m.state.or(r.state);
-        if let Some(list) = m.current_maneuver_list.as_deref() {
-            r.current = list.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+        if let Some(src) = m.source_name {
+            r.source = Some(src);
         }
-        if m.distance_to_maneuver_display.is_some() || m.distance_to_maneuver.is_some() {
-            r.disp = Some(crate::navrec::display(m.distance_to_maneuver_display.as_deref(), m.distance_to_maneuver_units));
+        if let Some(list) = m.current_maneuver_list.as_deref() {
+            let parsed: Vec<u16> = list.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            // an empty list while guiding does not take the current maneuver away
+            if !parsed.is_empty() || !matches!(r.state, Some(1) | Some(6)) {
+                r.current = parsed;
+            }
         }
         r.dist_to_maneuver = m.distance_to_maneuver.or(r.dist_to_maneuver);
-        if before.1 != r.current {
+        // NDG: the distance as the phone shows it. A text in this update is taken as it is; one kept from
+        // an earlier update only while it still fits the metres; else the metres in the phone's unit.
+        {
+            use crate::navrec::{PhoneUnit, agrees, rounded, shown};
+            let tlv = m.distance_to_maneuver_units.and_then(PhoneUnit::from_iap2);
+            let fresh = m.distance_to_maneuver_display.as_deref()
+                .and_then(|s| shown(s, tlv.or(r.disp_unit), r.dist_to_maneuver));
+            if m.distance_to_maneuver_display.is_some() {
+                r.disp_shown = fresh.map(|(e3, code, _)| (e3, code));
+            } else if tlv.is_some() && tlv != r.disp_unit {
+                r.disp_shown = None;
+            }
+            if let Some(u) = fresh.map(|f| f.2).or(tlv) {
+                r.disp_unit = Some(u);
+            }
+            r.disp = match (r.dist_to_maneuver, r.disp_shown) {
+                (Some(d), Some(s)) if fresh.is_some() || agrees(s, d) => Some(s),
+                (Some(d), _) => r.disp_unit.map(|u| rounded(d, u)),
+                (None, s) => s,
+            };
+        }
+        if prev_primary != r.primary_and_list_base(r.state == Some(2)).0 {
             r.near = false;
         }
         if let Some(d) = r.dist_to_maneuver {
@@ -688,9 +786,9 @@ impl Hud {
             }
             return Some(f);
         }
-        let cur = r.current.first().copied();
-        let m = cur.and_then(|i| r.maneuvers.get(&i));
         let arrived = r.state == Some(2);
+        let (cur, base) = r.primary_and_list_base(arrived);
+        let m = cur.and_then(|i| r.maneuvers.get(&i));
         let lk = if arrived { Look { code: 0x71, arrow: 0, mode: 0x71 } } else { m.map(look)? };
         let dist = if arrived { 0 } else { r.dist_to_maneuver.unwrap_or(0) };
         let near = arrived || r.dist_to_maneuver.map_or(true, |_| r.near);
@@ -717,7 +815,7 @@ impl Hud {
                     let km = le(dist / 1000);
                     [lk.code, 0, 0, 0xFF, km[0], km[1], 0x01, (((dist % 1000) / 100) << 4) as u8]
                 }));
-                let next = |k: u16| cur.and_then(|c| r.maneuvers.get(&(c + k)));
+                let next = |k: u16| base.and_then(|c| c.checked_add(k)).and_then(|i| r.maneuvers.get(&i));
                 let gap = |k: u16| next(k).and_then(|n| n.distance_between).unwrap_or(0);
                 let (g1, g2) = (le(gap(1)), le(gap(2)));
                 f.can.push((0x63E, [0, 0, d[0], d[1], g1[0], g1[1], g2[0], g2[1]]));
@@ -1297,5 +1395,234 @@ mod tests {
         drop(rx);
         h.send(vec![can(0x4CC, &[0; 8])]);
         assert!(h.out.is_none(), "disconnected receiver must clear self.out");
+    }
+    // ---- turn order, re-routes and the phone's units (made-up routes) ----
+
+    fn step(i: u16, kind: u8, side: u8, angle: Option<i16>, between: Option<u32>) -> Vec<u8> {
+        RouteGuidanceManeuverUpdate {
+            display_component_id: Some(0),
+            index: Some(i),
+            description: None,
+            maneuver_type: Some(kind),
+            after_maneuver_road_name: Some(format!("Road {i}")),
+            distance_between: between,
+            distance_between_display: None,
+            distance_between_units: None,
+            driving_side: Some(side),
+            junction_type: None,
+            junction_element_angles: Vec::new(),
+            exit_angle: angle,
+            linked_lane_guidance: None,
+            exit_info: None,
+        }
+        .encode()
+    }
+
+    fn update(list: Option<&[u16]>, to: Option<u32>, state: Option<u8>, app: Option<&str>) -> RouteGuidanceUpdate {
+        RouteGuidanceUpdate {
+            display_component_id: Some(0),
+            state,
+            maneuver_state: None,
+            current_road_name: None,
+            destination_name: None,
+            eta: None,
+            time_remaining: None,
+            distance_remaining: None,
+            distance_remaining_display: None,
+            distance_remaining_units: None,
+            distance_to_maneuver: to,
+            distance_to_maneuver_display: None,
+            distance_to_maneuver_units: None,
+            current_maneuver_list: list.map(|l| l.iter().flat_map(|v| v.to_be_bytes()).collect()),
+            maneuver_count: None,
+            visible_in_app: None,
+            lane_guidance_index: None,
+            lane_guidance_count: None,
+            lane_guidance_shown: None,
+            source_name: app.map(Into::into),
+            source_supports_route_guidance: None,
+            destination_time_zone_offset_minutes: None,
+        }
+    }
+
+    fn record(h: &mut Hud, tag: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("iap2bt-hud-{tag}-{}", std::process::id()));
+        h.navrec = crate::navrec::NavRec::new(p.to_str().unwrap());
+        p
+    }
+
+    fn read(p: &std::path::Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_first_listed_maneuver_is_shown_and_the_next_ones_follow_it() {
+        // an app that lists [this turn, the next one] (left-hand traffic): depart stub, left, two
+        // roundabouts, two right turns; no distances between them
+        let g = Some("Google Maps");
+        let mut h = hud();
+        let p = record(&mut h, "order");
+        h.on_frame(&update(None, None, Some(3), g).encode());
+        h.on_frame(&step(0, 11, 1, None, None));
+        h.on_frame(&step(1, 1, 1, None, None));
+        h.on_frame(&step(2, 30, 1, Some(90), None));
+        h.on_frame(&step(3, 29, 1, Some(0), None));
+        h.on_frame(&step(4, 2, 1, None, None));
+        h.on_frame(&step(5, 2, 1, None, None));
+        let codes = |h: &Hud| h.frames().unwrap().list.map(|l| l[..5].to_vec());
+
+        // route start [0, 1]: the depart stub is skipped, the left turn #1 is the one shown
+        h.on_frame(&update(Some(&[0, 1]), Some(0), Some(1), g).encode());
+        assert_eq!(h.frames().unwrap().can[0], (0x4CC, [0x0D, 0, 0, 0x24, 0, 0, 0, 0]));
+        assert_eq!(codes(&h), Some(vec![0xF2, 0x03, 0x46, 0xC3, 0xC0]));
+        assert_eq!(read(&p)["mv"], 7);
+
+        // [1, 2] at 40 m: still the left turn #1, not the roundabout #2 with #1's distance
+        h.on_frame(&update(Some(&[1, 2]), Some(40), Some(1), g).encode());
+        assert_eq!(h.frames().unwrap().can[0], (0x4CC, [0x0D, 0, 0, 0x24, 40, 0, 0, 0]));
+        assert_eq!(codes(&h), Some(vec![0xF2, 0x03, 0x46, 0xC3, 0xC0]));
+        let v = read(&p);
+        assert_eq!((&v["mv"], &v["distance_m"], &v["mv2"], &v["mv3"]), (&json(7), &json(40), &json(33), &json(33)));
+
+        // [2, 3] at 100 m: the roundabout #2 (exit to the right), then #3, then the right turn #4
+        h.on_frame(&update(Some(&[2, 3]), Some(100), Some(1), g).encode());
+        assert_eq!(h.frames().unwrap().can[0], (0x4CC, [0xC3, 0, 0, 0x0C, 100, 0, 0, 0]));
+        assert_eq!(codes(&h), Some(vec![0xF2, 0x03, 0xC3, 0xC0, 0x43]));
+        let v = read(&p);
+        assert_eq!((&v["mv"], &v["angle"], &v["mv2"], &v["mv3"]), (&json(33), &json(270), &json(33), &json(8)));
+
+        // [3] -> [3, 4] at 500 m: stays on #3 (and far again: a new maneuver starts far)
+        h.on_frame(&update(Some(&[3]), Some(500), Some(1), g).encode());
+        let far3 = (0x4CC, [0xC0, 0, 0, 0xFF, 0xF4, 0x01, 0xF0, 0x00]);
+        assert_eq!(h.frames().unwrap().can[0], far3);
+        h.on_frame(&update(Some(&[3, 4]), Some(500), Some(1), g).encode());
+        assert_eq!(h.frames().unwrap().can[0], far3);
+        assert_eq!(codes(&h), Some(vec![0xF2, 0x03, 0xC0, 0x43, 0x43]));
+
+        // a quick re-route: state 5, then back to 1 with no list and no distance (unchanged fields are
+        // left out): the maneuver and its distance are still there
+        h.on_frame(&update(None, None, Some(5), None).encode());
+        assert_eq!(h.frames().unwrap().can[0].1[0], 0x0A);
+        h.on_frame(&update(None, None, Some(1), None).encode());
+        assert_eq!(h.frames().unwrap().can[0], far3);
+        let v = read(&p);
+        assert_eq!((&v["state"], &v["mv"], &v["distance_m"], &v["mv2"]), (&json(1), &json(33), &json(500), &json(8)));
+        // an empty list while guiding changes nothing either
+        h.on_frame(&update(Some(&[]), None, Some(1), None).encode());
+        assert_eq!(h.frames().unwrap().can[0], far3);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    fn json(v: i64) -> serde_json::Value {
+        serde_json::json!(v)
+    }
+
+    #[test]
+    fn a_double_junction_shows_its_first_part_and_lists_what_comes_after_it() {
+        // Apple Maps lists both parts of one junction, [4, 5] (right, then left at once), each with a
+        // distance between; #6 follows 150 m later
+        let mut h = hud();
+        let p = record(&mut h, "double");
+        h.on_frame(&step(4, 2, 0, None, Some(1000)));
+        h.on_frame(&step(5, 1, 0, None, Some(1000)));
+        h.on_frame(&step(6, 49, 0, None, Some(150)));
+        h.on_frame(&update(Some(&[4, 5]), Some(979), Some(1), Some("Maps")).encode());
+        let f = h.frames().unwrap();
+        assert_eq!(f.can[0], (0x4CC, [0x43, 0, 0, 0xFF, 0xD3, 0x03, 0xF0, 0x00]), "the right turn #4, not #5");
+        assert_eq!(f.can[1], (0x63E, [0, 0, 0xD3, 0x03, 0x96, 0x00, 0, 0]));
+        assert_eq!(f.list.as_ref().map(|l| l[..5].to_vec()), Some(vec![0xF2, 0x02, 0x43, 0x47, 0x00]));
+        let v = read(&p);
+        assert_eq!((&v["mv"], &v["turn_side"], &v["mv2"], &v["d2_m"]), (&json(8), &serde_json::json!("R"), &json(5), &json(150)));
+        assert!(v.get("mv3").is_none());
+        // the same list from an app that lists [this turn, the next one]: #5 is the next one
+        h.on_frame(&update(None, None, None, Some("Google Maps")).encode());
+        assert_eq!(read(&p)["mv2"], 7);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn a_new_route_leaves_nothing_of_the_old_one() {
+        let mut h = hud();
+        for i in 0..6 {
+            h.on_frame(&step(i, 1, 0, None, Some(200)));
+        }
+        h.on_frame(&update(Some(&[4]), Some(300), Some(1), None).encode());
+        assert!(h.frames().is_some());
+        // a fresh calculation (state 3): maneuvers, list and distance go
+        h.on_frame(&update(None, None, Some(3), None).encode());
+        assert!(h.route.maneuvers.is_empty() && h.route.current.is_empty());
+        assert_eq!((h.route.dist_to_maneuver, h.route.disp), (None, None));
+        // repeated state 3 updates do not wipe what arrived since
+        h.on_frame(&step(0, 2, 0, None, None));
+        h.on_frame(&update(None, None, Some(3), None).encode());
+        assert_eq!(h.route.maneuvers.len(), 1);
+
+        // a re-route in place (state 5, then a new table from index 0): the old tail goes
+        let mut h = hud();
+        for i in 0..6 {
+            h.on_frame(&step(i, 1, 0, None, Some(200)));
+        }
+        h.on_frame(&update(Some(&[4]), Some(300), Some(1), None).encode());
+        h.on_frame(&update(None, None, Some(5), None).encode());
+        h.on_frame(&step(0, 2, 0, None, Some(80)));
+        h.on_frame(&step(1, 12, 0, None, Some(90)));
+        assert_eq!(h.route.maneuvers.keys().copied().collect::<Vec<u16>>(), [0, 1]);
+
+        // no list but a distance: the first maneuver that is not the depart stub
+        let mut h = hud();
+        h.on_frame(&step(0, 11, 0, None, None));
+        h.on_frame(&step(1, 2, 0, None, None));
+        h.on_frame(&update(None, Some(250), Some(1), None).encode());
+        assert_eq!(h.route.primary_and_list_base(false), (Some(1), Some(1)));
+        assert_eq!(h.frames().unwrap().can[0], (0x4CC, [0x0D, 0, 0, 0x0C, 250, 0, 0, 0]));
+        // arrived: nothing is made up
+        assert_eq!(h.route.primary_and_list_base(true), (None, None));
+        // the last index of the table does not overflow the look-ahead
+        let mut h = hud();
+        h.on_frame(&step(u16::MAX, 2, 0, None, None));
+        h.on_frame(&update(Some(&[u16::MAX]), Some(900), Some(1), None).encode());
+        assert!(h.frames().is_some());
+    }
+
+    #[test]
+    fn a_uk_iphones_miles_and_yards_reach_the_record_as_such() {
+        let mut h = hud();
+        let p = record(&mut h, "units");
+        h.on_frame(&step(0, 2, 1, None, None));
+        // far: 805 m shown as "0.5", iAP2 unit 1 = miles
+        let mut u = update(Some(&[0]), Some(805), Some(1), Some("Maps"));
+        u.distance_to_maneuver_display = Some("0.5".into());
+        u.distance_to_maneuver_units = Some(1);
+        h.on_frame(&u.encode());
+        let v = read(&p);
+        assert_eq!((&v["disp_e3"], &v["disp_unit"], &v["distance_m"]), (&json(500), &json(5), &json(805)));
+        // the next update carries the metres only (text and unit unchanged): still 0.5 mi
+        h.on_frame(&update(None, Some(790), None, None).encode());
+        assert_eq!(h.route.disp, Some((500, 5)));
+        // the kept text no longer fits the metres: the metres, in the phone's unit
+        h.on_frame(&update(None, Some(480), None, None).encode());
+        assert_eq!(h.route.disp, Some((300, 5)));
+        // near: 153 m shown as "170", iAP2 unit 3 = yards
+        let mut u = update(None, Some(153), None, None);
+        u.distance_to_maneuver_display = Some("170".into());
+        u.distance_to_maneuver_units = Some(3);
+        h.on_frame(&u.encode());
+        let v = read(&p);
+        assert_eq!((&v["disp_e3"], &v["disp_unit"]), (&json(170_000), &json(7)));
+        h.on_frame(&update(None, Some(150), None, None).encode());
+        assert_eq!(h.route.disp, Some((170_000, 7)));
+        h.on_frame(&update(None, Some(101), None, None).encode());
+        assert_eq!(h.route.disp, Some((110_000, 7)), "110.5 yd, in steps of 10");
+        // the unit changes with no text: the old text goes
+        let mut u = update(None, Some(95), None, None);
+        u.distance_to_maneuver_units = Some(2);
+        h.on_frame(&u.encode());
+        assert_eq!(h.route.disp, Some((100_000, 1)));
+        // a phone that sends neither text nor unit: the record says so (CANService rounds itself)
+        let mut h = hud();
+        h.on_frame(&step(0, 2, 0, None, None));
+        h.on_frame(&update(Some(&[0]), Some(153), Some(1), None).encode());
+        assert_eq!(h.route.disp, None);
+        let _ = std::fs::remove_file(&p);
     }
 }

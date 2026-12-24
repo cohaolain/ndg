@@ -40,6 +40,41 @@ read from `/proc/net/tcp{,6}` (TCP connect only as a fallback) instead of connec
 and the receiver gate gives up after 60 s of not-ready in a row, so a receiver it cannot see never blocks
 CarPlay for good.
 
+### Ported later from addioCable (2026-12-24)
+
+Hand-ported into `hud.rs`, `navrec.rs` and `ev.rs` (nothing else from these commits):
+
+- `a98ba24` (turn order, re-routes): `Route::primary_and_list_base` / `active_current`. The maneuver shown
+  is always the first of the phone's current list, after a leading "proceed to the route" stub; the two
+  maneuvers after it follow the first index for Google Maps (which lists this turn and the next one) and
+  the last index for Apple Maps (which lists the parts of one junction together). A fresh calculation
+  (state 3) drops the old route's maneuvers, lanes, list and distance; a re-route (state 5) keeps the list
+  and the distance, so an update that returns to state 1 without them resumes at once; a maneuver table
+  that restarts at index 0 during a re-route replaces the old one; an empty list while guiding is ignored
+  (from its `ba4da03`, which the above builds on); with no list but a distance, the first maneuver that is
+  not the stub is shown. The look-ahead index no longer overflows at the end of the table. Not ported: the
+  near-mode `0x20` / `0x21` roundabout codes (NDG's CANService already sends them), the on-ramp / change
+  of highway arrows by exit angle, and everything for upstream's own UART frames.
+- `fd944f9` (iPhone distance units): the phone's unit as a type of its own (`navrec::PhoneUnit`, Apple's
+  0-based numbers), a unit named in the distance text winning over the unit field, the miles / kilometres
+  guess for a bare number, and the built-in navigation's steps of 10 for small distances
+  (`quantize_small`, at most 990, yards up to about 995 yd and miles from there). Not ported: its
+  `0x4CC` / `0x63E` / `0x640` / `0x115` frame changes (near-turn unit byte, rounded metres in the frames)
+  and the cluster-unit fallback from CAN, which belong to CANService here.
+- `ddfe9ee` (Apple Maps arrival charge): the charging model's energy axis (param 26) ends at the
+  `batteryMaxWh` (param 23) of the very status update it is added to. Not ported: the learned usable
+  capacity and its 500 Wh steps, the per-car profiles, localisation, the vehicle page, and all else.
+
+NDG differences in the port: this copy never read the iPhone's unit field as an Android Auto one (the
+record's `disp_unit` was already mapped from Apple's numbers) and never showed the last index of the list or
+wiped the list on a re-route, so those upstream regressions were not here; what is ported is the part that
+was missing (stub, grouped junctions, stale routes, units told from the text) plus tests that pin the rest.
+The distance goes out in the guidance record (`disp_e3` / `disp_unit`), not in a frame: the phone's own text
+is passed on as it is, and kept across updates that leave it out for as long as it fits the metres; only when
+the phone sends metres and a unit but no text are the metres rounded here, in the phone's unit. Feet are
+given as yards. The battery is the fixed 77.4 kWh of the model, and `batteryWh` was already the percentage of
+it, so the axis fix changes nothing that is sent today: it makes the three values unable to drift apart.
+
 ## NDG changes (2026-12, rebuilt 2026-12-17 after the source was lost)
 
 1. **No raw UART output.** `hud.rs` decodes and logs the phone's route guidance only. Its micom UART writer
@@ -61,3 +96,43 @@ CarPlay for good.
 Hyundai / LG / Apple files (the car's `vbtd`, `libCarPlayAppFramework.so`, GStreamer, firmware) are never
 copied into the repository or the stick; the shim is built against Debian's glibc and loads the car's own
 framework at run time.
+
+## Ported later from addioCable (2026-12-24): cpaac.c
+
+Hand-ported into `../cpaac/cpaac.c` from upstream `vendor/cpaac.c` (nothing else from these commits):
+
+- `2970278`, `fb1b575` (prompts and chimes at double speed, crash mid-drive): a mono Opus alert / alt-audio
+  stream written to the framework's stereo 48 kHz device is upmixed, and resampled when the rates differ, in
+  `snd_pcm_writei` / `snd_pcm_mmap_writei`; the playback device is `AudioStreamContext+0x80` (`+0x78` is the
+  capture one); `snd_pcm_delay` is scaled for a resampled handle. Not ported: the 48 kHz-only Opus offer for
+  those entries (`cpaac.altopus48` / `cpaac.altopusall`) and the backtrace collection.
+- `9044d20` (Android Auto silent after the fix above): no `snd_pcm_hw_params_*` hook is added here at all, so
+  there is no symbol version to get wrong; the two compile-time diagnostic hooks that forward to a `*_near`
+  function (`CPAAC_ALSA_WRITE_HOOKS=1`, off) now resolve `@ALSA_0.9.0rc4` with `dlvsym`, as upstream.
+- `3b8d8f2` (pairing session): the pair-verify session the data-stream keys are derived from is retained
+  (`CFRetain`) while it is kept, and used under a lock. Not ported: its vehicle-state lanes (not in this copy).
+- `c6014b6` (session teardown): `AirPlayReceiverSessionTearDown` without streams forgets the tracked session
+  before libAirPlay frees it, not only `AirPlayReceiverSessionPlatformFinalize`.
+- `2970278` (light / dark): CarPlay follows the car's Day/Night UI theme (`/tmp/GUI_THEME_NIGHT` /
+  `/tmp/GUI_THEME_DAY`, polled at 1 Hz during a wireless session; `/info` `nightMode`; the framework's
+  `SetNightMode` calls answered with it). Not ported: the `iap2vs` / `ui_sync` part and the Ultra panels.
+
+Not applicable: the screen / main-audio swap in `CpFrameworkModeChanges` (upstream v1.1.16, `73792d3`) fixes
+code upstream added in `311e389`, after the `32c17d7` this copy is taken from; nothing here calls
+`CarPlayAppFrameworkChangeModes` or `RequestUI`.
+
+NDG differences in the port:
+
+- The device's channel count and rate are not learned from hooked `snd_pcm_hw_params_set_channels` /
+  `set_rate` / `set_rate_near` calls (which see every ALSA user in the process, Android Auto included) but
+  read from the CarPlay framework's own `DeviceALSA::getChannels()` / `getSampleRate()`, found by name in the
+  library `AudioStreamPrepare` lives in, after checking the object's vtable is `DeviceALSA`'s. A handle is
+  converted only while a CarPlay stream that needs it is prepared on it, `snd_pcm_close` forgets it, and the
+  first write checks the device's frame size. With no such stream the write hooks are one atomic load and the
+  real call.
+- The resampler advances by `stream rate / device rate` exactly (no rounded 16.16 step, so no drift), does
+  its interpolation in 64 bits (a full-scale swing overflowed 32), waits (bounded) for a full non-blocking
+  device, and leaves its state untouched when a write fails with nothing taken.
+- Run-dir switches: `cpaac.noupmix` (no conversion) and `cpaac.theme` (`vehicle`, `sensor`, `dark`, `light`).
+- The theme poll starts with the first wireless session and never forces light before AppProjection has
+  given a sensor value when neither the car's theme files nor `cpaac.theme` decide.

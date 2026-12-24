@@ -22,6 +22,10 @@
  *   - In-session iAP2: bridges iAPSendMessage and the encrypted type-130 data stream to iap2bt.
  *   - Playout fix (2026-12-06): exact-frame timeline (frames=1) + per-handle smoothed snd_pcm_delay
  *     EMA (ema_ms=500) to eliminate 1 ms quantisation and 18 ms burst swings.
+ *   - Prompt / chime output (2026-12-24): a mono Opus alert or alt-audio stream written to the
+ *     framework's stereo 48 kHz device is upmixed (and resampled when the rates differ) in
+ *     snd_pcm_writei / snd_pcm_mmap_writei, for that CarPlay device handle only (cpaac.noupmix: off).
+ *   - Light / dark: CarPlay follows the car's Day/Night UI theme (cpaac.theme overrides).
  *
  * Kill switch: /run/iap2bt/cpaac.off disables all hooks cleanly.
  * Diagnostics: /run/iap2bt/cpaac.diag enables optional PCM spectral checks and WAV capture.
@@ -84,6 +88,8 @@
 #define LOG_MAX_BYTES (4u * 1024u * 1024u)
 #define OPUS48_FLAG CPAAC_RUNDIR "/cpaac.opus48"
 #define ALERTPCM_FLAG CPAAC_RUNDIR "/cpaac.alertpcm"
+#define NOUPMIX_FLAG CPAAC_RUNDIR "/cpaac.noupmix"
+#define THEME_CONF CPAAC_RUNDIR "/cpaac.theme"
 #define DISPLAY_CONF CPAAC_RUNDIR "/cpaac.display"
 #define MARGIN_CONF CPAAC_RUNDIR "/cpaac.margin"
 #define SMOOTH_CONF CPAAC_RUNDIR "/cpaac.smooth"
@@ -221,6 +227,20 @@ static void *next(const char *name)
 	if (!p) L("no original %s", name);
 	return p;
 }
+
+#if CPAAC_ALSA_WRITE_HOOKS
+/* libasound's *_near / get_* functions exist twice: the old by-value ones as name@ALSA_0.9 and the current
+ * by-pointer ones as name@@ALSA_0.9.0rc4. glibc 2.25's dlsym(RTLD_NEXT, name) returns the OLD one, and a hook
+ * that forwards to it breaks every caller in the process, Android Auto's audio included (addioCable 9044d20).
+ * So: the versioned symbol by dlvsym, else libasound's single-version __name alias, never plain dlsym. */
+static void *next_alsa_rc4(const char *name, const char *internal_name)
+{
+	void *p = dlvsym(RTLD_NEXT, name, "ALSA_0.9.0rc4");
+	if (!p && internal_name) p = dlsym(RTLD_NEXT, internal_name);
+	if (!p) L("no original %s@ALSA_0.9.0rc4", name);
+	return p;
+}
+#endif
 
 /* ---- format advertisement ---- */
 typedef int32_t (*AddFmtFn)(void **arr, uint32_t type, const void *audio_type, uint64_t in, uint64_t out);
@@ -588,6 +608,53 @@ EXPORT int32_t TXTRecordSetValue(void *txt, const char *key, uint8_t len, const 
 	return st;
 }
 
+/* ---- light / dark: CarPlay follows the car's Day/Night UI theme (addioCable v1.2.4) ----
+ * The home screen keeps /tmp/GUI_THEME_DAY or /tmp/GUI_THEME_NIGHT for the theme its own menus show; stock
+ * AppProjection gives the phone the raw light sensor instead, so CarPlay goes dark at dusk while the car's UI
+ * is still light. THEME_CONF (one word, optional "theme=" in front) picks the source:
+ *   vehicle (default, also without the file): the car's theme file, else the sensor value
+ *   sensor / stock: the sensor value, as stock      dark / night: always dark      light / day: always light
+ * Returns 1 = dark, 0 = light, or `fallback` when nothing decides. */
+static int resolve_night_mode(int fallback)
+{
+	char b[32] = {0};
+	int fd = open(THEME_CONF, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		ssize_t n = read(fd, b, sizeof b - 1);
+		close(fd);
+		if (n < 0) n = 0;
+		b[n] = 0;
+		for (ssize_t i = 0; i < n; i++) {
+			if (b[i] == '\r' || b[i] == '\n' || b[i] == ' ' || b[i] == '\t') { b[i] = 0; break; }
+			if (b[i] >= 'A' && b[i] <= 'Z') b[i] = (char)(b[i] - 'A' + 'a');
+		}
+	}
+	const char *m = strncmp(b, "theme=", 6) == 0 ? b + 6 : b;
+	if (strcmp(m, "sensor") == 0 || strcmp(m, "stock") == 0) return fallback;
+	if (strcmp(m, "dark") == 0 || strcmp(m, "night") == 0) return 1;
+	if (strcmp(m, "light") == 0 || strcmp(m, "day") == 0) return 0;
+	if (access("/tmp/GUI_THEME_NIGHT", F_OK) == 0) return 1;
+	if (access("/tmp/GUI_THEME_DAY", F_OK) == 0) return 0;
+	return fallback;
+}
+
+/* /info "nightMode": what the phone starts the session with. Left as the framework set it when nothing decides. */
+static void info_night_mode(void *info)
+{
+	int nm = resolve_night_mode(-1);
+	if (nm < 0) return;
+	void *(*str)(void *, const char *, uint32_t) = (void *(*)(void *, const char *, uint32_t))dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
+	void (*set)(void *, const void *, const void *) = (void (*)(void *, const void *, const void *))dlsym(RTLD_DEFAULT, "CFDictionarySetValue");
+	void (*rel)(const void *) = (void (*)(const void *))dlsym(RTLD_DEFAULT, "CFRelease");
+	/* CF-lite's booleans are globals that HOLD the object */
+	const void **pb = (const void **)dlsym(RTLD_DEFAULT, nm ? "kCFLBooleanTrue" : "kCFLBooleanFalse");
+	if (!str || !set || !rel || !pb || !*pb) return;
+	void *k = str(NULL, "nightMode", 0x08000100);
+	if (!k) return;
+	set(info, k, *pb);
+	rel(k);
+}
+
 EXPORT void *AirPlayCopyServerInfo(void *a, void *b, void *c, void *d, void *e, void *f)
 {
 	static CopyInfoFn real;
@@ -595,7 +662,7 @@ EXPORT void *AirPlayCopyServerInfo(void *a, void *b, void *c, void *d, void *e, 
 	if (!real) real = (CopyInfoFn)next("AirPlayCopyServerInfo");
 	if (!real) return NULL;
 	void *info = real(a, b, c, d, e, f);
-	if (info && !disabled()) fix_ids(info);
+	if (info && !disabled()) fix_ids(info), info_night_mode(info);
 	if (!info || dumps >= INFO_DUMPS) return info;
 	dumps++;
 	dump_plist("/info reply", dumps, info);
@@ -636,6 +703,8 @@ static pthread_once_t g_tun_once = PTHREAD_ONCE_INIT;
 static int g_tun_up = -1;
 static void *g_session;
 static unsigned long g_tun_in, g_tun_out, g_tun_fail;
+static void theme_session_started(void);
+static void ds_session_ended(void);
 
 static const void *cfkey(const char *s)
 {
@@ -820,6 +889,7 @@ static int session_command(void *session, const void *cmd, const void *params, c
 		pthread_mutex_lock(&g_sess_mu);
 		g_session = session;
 		pthread_mutex_unlock(&g_sess_mu);
+		theme_session_started();
 		tun_send(1, NULL, 0);
 		return 0;
 	}
@@ -855,10 +925,10 @@ EXPORT int32_t AirPlayReceiverSessionPlatformControl(void *session, uint32_t fla
 	return real ? real(session, flags, cmd, qual, params, out) : ERR_PARAM;
 }
 
-EXPORT void AirPlayReceiverSessionPlatformFinalize(void *session)
+/* The tracked wireless session is over: forget it under g_sess_mu, so no thread of ours (the bridge->phone
+ * tunnel, the theme poll) calls into it again, and tell the bridge. Once per session, whoever comes first. */
+static void end_tracked_session(void *session, const char *why)
 {
-	static SessFinFn real;
-	if (!real) real = (SessFinFn)next("AirPlayReceiverSessionPlatformFinalize");
 	int ended = 0;
 	pthread_mutex_lock(&g_sess_mu);
 	if (session && session == g_session) {
@@ -866,11 +936,122 @@ EXPORT void AirPlayReceiverSessionPlatformFinalize(void *session)
 		ended = 1;
 	}
 	pthread_mutex_unlock(&g_sess_mu);
-	if (ended) {
-		tun_send(3, NULL, 0);
-		L("tunnel: session ended (%lu in, %lu out, %lu failed)", g_tun_in, g_tun_out, g_tun_fail);
-	}
+	if (!ended) return;
+	ds_session_ended();
+	tun_send(3, NULL, 0);
+	L("tunnel: session ended via %s (%lu in, %lu out, %lu failed)", why, g_tun_in, g_tun_out, g_tun_fail);
+}
+
+/* a TEARDOWN that names streams ends those streams only; without any it ends the session */
+static int teardown_has_streams(const void *request)
+{
+	const void *(*get)(const void *, const void *) = (const void *(*)(const void *, const void *))dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
+	unsigned long (*tid)(const void *) = (unsigned long (*)(const void *))dlsym(RTLD_DEFAULT, "CFGetTypeID");
+	unsigned long (*atid)(void) = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "CFArrayGetTypeID");
+	unsigned long (*dtid)(void) = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "CFDictionaryGetTypeID");
+	long (*count)(const void *) = (long (*)(const void *))dlsym(RTLD_DEFAULT, "CFArrayGetCount");
+	void (*rel)(const void *) = (void (*)(const void *))dlsym(RTLD_DEFAULT, "CFRelease");
+	if (!request || !get || !tid || !atid || !dtid || !count || !rel || tid(request) != dtid()) return 0;
+	const void *k = cfkey("streams");
+	if (!k) return 0;
+	const void *s = get(request, k);
+	rel(k);
+	return s && tid(s) == atid() && count(s) > 0;
+}
+
+/* libAirPlay's session teardown (e.g. the keep-alive timeout ~8 s after the Wi-Fi link dropped) frees the
+ * session's buffers, clock and event client well before PlatformFinalize runs; a SendiAPMessage from
+ * tun_down_thread in between hit a half-torn-down session (SIGSEGV; addioCable c6014b6). So the session is
+ * forgotten here, before the real teardown. */
+typedef void (*SessTearDownFn)(void *session, const void *request, int32_t reason, uint8_t *out_done);
+EXPORT void AirPlayReceiverSessionTearDown(void *session, const void *request, int32_t reason, uint8_t *out_done)
+{
+	static SessTearDownFn real;
+	if (!real) real = (SessTearDownFn)next("AirPlayReceiverSessionTearDown");
+	if (session && !teardown_has_streams(request)) end_tracked_session(session, "TearDown");
+	if (real) real(session, request, reason, out_done);
+}
+
+EXPORT void AirPlayReceiverSessionPlatformFinalize(void *session)
+{
+	static SessFinFn real;
+	if (!real) real = (SessFinFn)next("AirPlayReceiverSessionPlatformFinalize");
+	if (session) end_tracked_session(session, "Finalize");
 	if (real) real(session);
+}
+
+/* ---- light / dark, live (resolve_night_mode above) ----
+ * AppProjection's own calls (the light sensor) are answered with the car's theme, and a 1 Hz poll sends a theme
+ * change to the phone while a wireless session is up. g_cp_applied_night: what the phone was last told (-1 = not
+ * yet in this session). */
+static int g_cp_raw_night = -1;	/* the sensor value AppProjection last gave, -1 = none yet */
+static int g_cp_applied_night = -1;
+
+EXPORT int32_t _Z31CarPlayAppFrameworkSetNightModeP26CarPlayAppFrameworkPrivatei(void *priv, int is_night)
+{
+	typedef int32_t (*SetNightFn)(void *, int);
+	static SetNightFn real;
+	if (!real) real = (SetNightFn)next("_Z31CarPlayAppFrameworkSetNightModeP26CarPlayAppFrameworkPrivatei");
+	if (!real) return -1;
+	int raw = is_night ? 1 : 0;
+	__atomic_store_n(&g_cp_raw_night, raw, __ATOMIC_RELAXED);
+	if (disabled()) return real(priv, is_night);
+	int want = resolve_night_mode(raw);
+	int prev = __atomic_exchange_n(&g_cp_applied_night, want, __ATOMIC_ACQ_REL);
+	if (want != raw || want != prev) L("theme: SetNightMode sensor=%d -> applied=%d", raw, want);
+	return real(priv, want);
+}
+
+static void poll_vehicle_gui_theme(void)
+{
+	if (disabled()) return;
+	int want = resolve_night_mode(__atomic_load_n(&g_cp_raw_night, __ATOMIC_RELAXED));
+	if (want < 0 || want == __atomic_load_n(&g_cp_applied_night, __ATOMIC_ACQUIRE)) return;
+	typedef int32_t (*SessNightFn)(void *session, uint8_t night, void *completion, void *ctx);
+	static SessNightFn sess_set_night;
+	if (!sess_set_night) sess_set_night = (SessNightFn)dlsym(RTLD_DEFAULT, "AirPlayReceiverSessionSetNightMode");
+	if (!sess_set_night) return;
+	int sent = 0;
+	int32_t st = -1;
+	pthread_mutex_lock(&g_sess_mu);
+	if (g_session) {
+		st = sess_set_night(g_session, (uint8_t)want, NULL, NULL);
+		sent = 1;
+	}
+	pthread_mutex_unlock(&g_sess_mu);
+	if (!sent) return;
+	static int fails;
+	if (st == 0) {
+		__atomic_store_n(&g_cp_applied_night, want, __ATOMIC_RELEASE);
+		fails = 0;
+		L("theme: the car's UI is %s - the phone was told", want ? "dark" : "light");
+	} else if (++fails <= 3) {
+		L("theme: AirPlayReceiverSessionSetNightMode(%d) failed (%d)", want, (int)st);
+	}
+}
+
+static void *theme_thread(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		sleep(1);
+		poll_vehicle_gui_theme();
+	}
+	return NULL;
+}
+
+static void theme_start(void)
+{
+	pthread_t t;
+	if (pthread_create(&t, NULL, theme_thread, NULL) == 0) pthread_detach(t);
+	else L("theme: poll thread failed - the theme is set at session start and on sensor changes only");
+}
+
+static void theme_session_started(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	__atomic_store_n(&g_cp_applied_night, -1, __ATOMIC_RELEASE);
+	pthread_once(&once, theme_start);
 }
 
 /* the phone's SETUP requests (session, then streams) and the receiver's replies, for comparing
@@ -946,19 +1127,53 @@ out:
 #define IAP_STREAM_UUID "E9459FD0-BCAD-4C45-820F-1E72447EF2F2"
 typedef int32_t (*DeriveFn)(void *ps, const void *salt, size_t salt_len, const void *info, size_t info_len,
 			    size_t key_len, void *out);
-static void *g_pairing;		/* pair-verify session of the connection that derived control keys */
+/* The pair-verify session of the connection that derived control keys, RETAINED: libAirPlay releases its own
+ * reference when the connection goes, and a data-stream SETUP racing that teardown derived keys from a freed
+ * object (addioCable 3b8d8f2). One object is kept until the next pairing replaces it. */
+static pthread_mutex_t g_pairing_mu = PTHREAD_MUTEX_INITIALIZER;
+static void *g_pairing;
 
 EXPORT int32_t PairingSessionDeriveKey(void *ps, const void *salt, size_t salt_len, const void *info, size_t info_len,
 				       size_t key_len, void *out)
 {
 	static DeriveFn real;
+	static const void *(*cf_retain)(const void *);
+	static void (*cf_release)(const void *);
 	if (!real) real = (DeriveFn)next("PairingSessionDeriveKey");
 	if (!real) return ERR_PARAM;
-	if (salt && salt_len == 12 && memcmp(salt, "Control-Salt", 12) == 0 && ps != g_pairing) {
-		g_pairing = ps;
-		L("pairing: control keys derived (session %p) - kept for the iAP data stream", ps);
+	if (ps && salt && salt_len == 12 && memcmp(salt, "Control-Salt", 12) == 0) {
+		if (!cf_retain) cf_retain = (const void *(*)(const void *))dlsym(RTLD_DEFAULT, "CFRetain");
+		if (!cf_release) cf_release = (void (*)(const void *))dlsym(RTLD_DEFAULT, "CFRelease");
+		void *old = NULL;
+		int fresh = 0;
+		pthread_mutex_lock(&g_pairing_mu);
+		if (ps != g_pairing && cf_retain && cf_release) {
+			old = g_pairing;
+			cf_retain(ps);
+			g_pairing = ps;
+			fresh = 1;
+		}
+		pthread_mutex_unlock(&g_pairing_mu);
+		if (old) cf_release(old);
+		if (fresh) L("pairing: control keys derived (session %p) - retained for the iAP data stream", ps);
 	}
 	return real(ps, salt, salt_len, info, info_len, key_len, out);
+}
+
+/* g_pairing with a reference of the caller's own (pairing_put when done), or NULL */
+static void *pairing_get(void)
+{
+	const void *(*cf_retain)(const void *) = (const void *(*)(const void *))dlsym(RTLD_DEFAULT, "CFRetain");
+	pthread_mutex_lock(&g_pairing_mu);
+	void *ps = cf_retain ? g_pairing : NULL;
+	if (ps) cf_retain(ps);
+	pthread_mutex_unlock(&g_pairing_mu);
+	return ps;
+}
+static void pairing_put(void *ps)
+{
+	void (*cf_release)(const void *) = (void (*)(const void *))dlsym(RTLD_DEFAULT, "CFRelease");
+	if (ps && cf_release) cf_release(ps);
 }
 
 typedef int32_t (*OpenFn)(const uint8_t *key, const uint8_t *nonce, const void *aad, size_t aad_len,
@@ -966,6 +1181,8 @@ typedef int32_t (*OpenFn)(const uint8_t *key, const uint8_t *nonce, const void *
 struct ds { int lfd; unsigned gen; uint8_t key[32]; };
 static volatile unsigned g_ds_gen;
 static unsigned long g_ds_in;
+/* the session is gone: its data-stream listener ends at its next poll / once the phone's connection closes */
+static void ds_session_ended(void) { __atomic_add_fetch(&g_ds_gen, 1u, __ATOMIC_ACQ_REL); }
 
 static void ds_packages(unsigned char *plain, size_t *have)
 {
@@ -1119,7 +1336,8 @@ static void data_stream_setup(const void *request, void **response)
 	if (!iap_stream_seed(request, &seed)) return;
 	static DeriveFn derive;
 	if (!derive) derive = (DeriveFn)next("PairingSessionDeriveKey");
-	if (!g_pairing || !derive) {
+	void *ps = derive ? pairing_get() : NULL;
+	if (!ps) {
 		L("iAP data stream: SETUP but no pair-verify session seen - left to the SDK");
 		return;
 	}
@@ -1127,7 +1345,9 @@ static void data_stream_setup(const void *request, void **response)
 	char salt[48];
 	int n = snprintf(salt, sizeof salt, "DataStream-Salt%llu", (unsigned long long)seed);
 	static const char info[] = "DataStream-Output-Encryption-Key";
-	if (!d || derive(g_pairing, salt, (size_t)n, info, sizeof info - 1, 32, d->key) != 0) {
+	int derived = d && derive(ps, salt, (size_t)n, info, sizeof info - 1, 32, d->key) == 0;
+	pairing_put(ps);
+	if (!derived) {
 		L("iAP data stream: key derivation failed");
 		free(d);
 		return;
@@ -1151,7 +1371,7 @@ static void data_stream_setup(const void *request, void **response)
 		close(d->lfd), free(d);
 		return;
 	}
-	d->gen = ++g_ds_gen;	/* an earlier listener's thread ends at its next accept */
+	d->gen = __atomic_add_fetch(&g_ds_gen, 1u, __ATOMIC_ACQ_REL);	/* an earlier listener's thread ends at its next accept */
 	pthread_t t;
 	if (pthread_create(&t, NULL, ds_thread, d) != 0) {
 		L("iAP data stream: thread failed");
@@ -1921,6 +2141,8 @@ static struct { pthread_mutex_t mu; uint32_t n, mod48; long min, max, last; } AL
 static struct { pthread_mutex_t mu; DlySlot slots[MAX_DLY_SLOTS]; double last_ema; long returned; uint32_t n; } DLY = {PTHREAD_MUTEX_INITIALIZER, {{0}}, 0, 0, 0};
 static struct { pthread_mutex_t mu; uint32_t n; long min, max, last; } AV = {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0};
 
+static int pcm_conv_rates(void *pcm, unsigned int *s_rate, unsigned int *a_rate);
+
 static DlySlot *dly_slot_for(void *pcm, double now)
 {
 	int free_idx = -1, oldest_idx = 0;
@@ -1979,6 +2201,10 @@ EXPORT long snd_pcm_delay(void *pcm, long *delayp)
 		if (!AL.n || v > AL.max) AL.max = v;
 		AL.n++, AL.last = v, AL.mod48 += (v % 48 == 0);
 		pthread_mutex_unlock(&AL.mu);
+		/* a stream we resample on the way out (see "prompt / chime output"): the receiver counts in the stream's
+		 * frames, ALSA answered in the device's */
+		unsigned int s_rate, a_rate;
+		if (pcm_conv_rates(pcm, &s_rate, &a_rate)) *delayp = (long)((int64_t)v * (int64_t)s_rate / (int64_t)a_rate);
 	}
 	return rc;
 }
@@ -2651,13 +2877,323 @@ EXPORT ssize_t recv(int fd, void *buf, size_t n, int flags)
 	}
 	return r;
 }
-#if CPAAC_ALSA_WRITE_HOOKS
-/* Optional ALSA write/hw_params diagnostic hooks (off by default: -DCPAAC_ALSA_WRITE_HOOKS=1). */
+/* ---- prompt / chime output: mono -> stereo and sample-rate conversion (addioCable 2970278, fb1b575) ----
+ * libCarPlayMediaFramework keeps a pool of opened ALSA devices per stream / audio type and rate; the alert
+ * (100/alert) and alt-audio (101/default) ones exist as stereo 48 kHz only (mainAlert48k, alt48k). Wired
+ * CarPlay sends stereo PCM there. Over Wi-Fi the phone picks one of the mono Opus formats this shim adds to those
+ * entries, the stream's format becomes mono lpcm, and AudioStream's output thread hands DeviceALSA::write() a
+ * buffer of N mono frames (2*N bytes) that ALSA reads as N stereo frames (4*N bytes): prompts and chimes at
+ * double speed, and a read past the end of the heap buffer (SIGSEGV mid-drive).
+ *
+ * The fix converts in the write call, for exactly the handles this applies to:
+ *   - AudioStreamSetFormat (hooked) says what the stream carries.
+ *   - After AudioStreamPrepare (hooked) the stream's playback device is AudioStreamContext+0x80 (+0x78 is the
+ *     capture device, only there on streams with a microphone). It is used only if it is a DeviceALSA by its
+ *     vtable; its channels and rate come from DeviceALSA's own getters and its snd_pcm_t from +0x08, all looked
+ *     up by name in the library AudioStreamPrepare lives in. A firmware where any of that differs: nothing happens.
+ *   - A handle gets a slot only when the stream is 16-bit mono or stereo and the device differs in channels
+ *     (1 -> 2) or rate; snd_pcm_close (hooked) drops it, so an address reused by a later snd_pcm_open is never
+ *     converted. The first write also checks the device really takes 16-bit frames of that channel count.
+ * No hw_params call is hooked for this (upstream's snd_pcm_hw_params_set_rate_near hook resolved the wrong
+ * symbol version and silenced Android Auto, addioCable 9044d20). Every other writer in the process, Android
+ * Auto included, passes straight through: with no slot in use the hooks are one atomic load and the real call.
+ * Off: cpaac.noupmix (read at AudioStreamPrepare), or cpaac.off. */
 typedef long alsa_sframes_t;
 typedef unsigned long alsa_uframes_t;
 typedef struct _snd_pcm snd_pcm_t;
-static unsigned long g_wr_calls, g_wr_err, g_wr_short;
 typedef alsa_sframes_t (*WriteiFn)(snd_pcm_t *, const void *, alsa_uframes_t);
+typedef int (*PcmWaitFn)(snd_pcm_t *, int);
+
+/* -- the conversion itself: no globals, no libc beyond the callbacks (built into a host test as it is) -- */
+typedef struct {
+	unsigned int s_ch, s_rate;	/* the stream: 1 or 2 channels of S16 */
+	unsigned int a_ch, a_rate;	/* the ALSA device: 1 or 2 channels of S16 */
+	uint32_t phase;			/* resampler position between prev and the next input frame, in 1/a_rate */
+	int16_t prev_l, prev_r;
+	int has_prev;
+} PcmConv;
+#define PCMCONV_CHUNK 1024
+#define PCMCONV_EAGAIN_WAITS 20		/* x 50 ms: a full non-blocking device mid-chunk */
+
+/* all of `frames`, or the error; a non-blocking device that is full is waited for (bounded) */
+static alsa_sframes_t pcmconv_flush(WriteiFn fn, PcmWaitFn waitfn, snd_pcm_t *pcm, const int16_t *out,
+				    alsa_uframes_t frames, unsigned int a_ch)
+{
+	alsa_uframes_t wr = 0;
+	int waits = 0;
+	while (wr < frames) {
+		alsa_sframes_t r = fn(pcm, out + wr * a_ch, frames - wr);
+		if ((r == -EAGAIN || r == 0) && waitfn && waits++ < PCMCONV_EAGAIN_WAITS) {
+			(void)waitfn(pcm, 50);
+			continue;
+		}
+		if (r < 0) return r;
+		if (r == 0) break;
+		wr += (alsa_uframes_t)r;
+	}
+	return (alsa_sframes_t)wr;
+}
+
+/* `size` stream frames at `src` to the device; returns stream frames taken (as snd_pcm_writei would) or an
+ * error with nothing taken. *c carries the resampler state from call to call. */
+static alsa_sframes_t pcmconv_write(WriteiFn fn, PcmWaitFn waitfn, snd_pcm_t *pcm, const int16_t *src,
+				    alsa_uframes_t size, PcmConv *c)
+{
+	int16_t out[PCMCONV_CHUNK * 2];
+	unsigned int s_ch = c->s_ch == 2 ? 2 : 1, a_ch = c->a_ch == 1 ? 1 : 2;
+
+	/* same rate, mono -> stereo: one frame out per frame in, so a short write maps back exactly */
+	if ((!c->s_rate || !c->a_rate || c->s_rate == c->a_rate) && s_ch == 1 && a_ch == 2) {
+		alsa_uframes_t done = 0;
+		while (done < size) {
+			alsa_uframes_t chunk = size - done > PCMCONV_CHUNK ? PCMCONV_CHUNK : size - done;
+			for (alsa_uframes_t i = 0; i < chunk; i++) out[2 * i] = out[2 * i + 1] = src[done + i];
+			alsa_sframes_t r = fn(pcm, out, chunk);
+			if (r < 0) return done ? (alsa_sframes_t)done : r;
+			done += (alsa_uframes_t)r;
+			if ((alsa_uframes_t)r < chunk) break;
+		}
+		return (alsa_sframes_t)done;
+	}
+
+	/* linear interpolation between consecutive input frames, exact in the long run: the position advances by
+	 * s_rate per output frame and one input frame is a_rate (so 16 kHz -> 48 kHz is 3 out per 1 in, always) */
+	PcmConv st = *c;
+	uint32_t s_rate = st.s_rate ? st.s_rate : 1, a_rate = st.a_rate ? st.a_rate : s_rate;
+	alsa_uframes_t fill = 0, in_done = 0;
+	int written = 0;	/* something of this call reached the device */
+	for (alsa_uframes_t i = 0; i < size; i++) {
+		int16_t cur_l = s_ch == 2 ? src[2 * i] : src[i];
+		int16_t cur_r = s_ch == 2 ? src[2 * i + 1] : cur_l;
+		if (!st.has_prev) st.prev_l = cur_l, st.prev_r = cur_r, st.has_prev = 1, st.phase = 0;
+		while (st.phase < a_rate) {
+			int32_t frac = (int32_t)(((uint64_t)st.phase << 16) / a_rate);	/* 0..65535 */
+			int16_t ol = (int16_t)(st.prev_l + (int32_t)((((int64_t)cur_l - st.prev_l) * frac) >> 16));
+			int16_t orr = (int16_t)(st.prev_r + (int32_t)((((int64_t)cur_r - st.prev_r) * frac) >> 16));
+			if (a_ch == 2) out[2 * fill] = ol, out[2 * fill + 1] = orr;
+			else out[fill] = (int16_t)(((int32_t)ol + orr) >> 1);
+			st.phase += s_rate;
+			if (++fill == PCMCONV_CHUNK) {
+				alsa_sframes_t wr = pcmconv_flush(fn, waitfn, pcm, out, fill, a_ch);
+				fill = 0;
+				if (wr < 0) {
+					if (!written) return wr;	/* nothing taken: *c as it was, the caller retries */
+					*c = st;
+					return (alsa_sframes_t)in_done;
+				}
+				written = 1;
+			}
+		}
+		st.phase -= a_rate;
+		st.prev_l = cur_l, st.prev_r = cur_r;
+		in_done++;
+	}
+	if (fill) {
+		alsa_sframes_t wr = pcmconv_flush(fn, waitfn, pcm, out, fill, a_ch);
+		if (wr < 0 && !written) return wr;
+	}
+	*c = st;
+	return (alsa_sframes_t)in_done;
+}
+/* -- end of the conversion -- */
+
+#define PCM_SLOTS 8
+#define ASTREAM_SLOTS 12
+static pthread_mutex_t g_pcm_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { snd_pcm_t *pcm; PcmConv c; uint32_t gen; int checked; } g_pcm[PCM_SLOTS];
+static unsigned int g_pcm_n;	/* slots in use; read without the lock on every write in the process */
+static uint32_t g_pcm_gen;
+static struct { void *stream; uint32_t rate, channels, bits; } g_astream[ASTREAM_SLOTS];
+static unsigned int g_astream_rr;
+
+/* with g_pcm_mu held */
+static void pcm_slot_drop_locked(snd_pcm_t *pcm)
+{
+	for (int i = 0; i < PCM_SLOTS; i++) {
+		if (g_pcm[i].pcm != pcm) continue;
+		memset(&g_pcm[i], 0, sizeof g_pcm[i]);
+		__atomic_sub_fetch(&g_pcm_n, 1u, __ATOMIC_RELEASE);
+	}
+}
+
+static void pcm_slot_drop(snd_pcm_t *pcm)
+{
+	if (!pcm || !__atomic_load_n(&g_pcm_n, __ATOMIC_ACQUIRE)) return;
+	pthread_mutex_lock(&g_pcm_mu);
+	pcm_slot_drop_locked(pcm);
+	pthread_mutex_unlock(&g_pcm_mu);
+}
+
+/* 1 and the rates when writes to this handle are resampled */
+static int pcm_conv_rates(void *pcm, unsigned int *s_rate, unsigned int *a_rate)
+{
+	int ok = 0;
+	if (!pcm || !__atomic_load_n(&g_pcm_n, __ATOMIC_ACQUIRE)) return 0;
+	pthread_mutex_lock(&g_pcm_mu);
+	for (int i = 0; i < PCM_SLOTS; i++) {
+		if (g_pcm[i].pcm != (snd_pcm_t *)pcm) continue;
+		if (g_pcm[i].c.s_rate && g_pcm[i].c.a_rate && g_pcm[i].c.s_rate != g_pcm[i].c.a_rate)
+			*s_rate = g_pcm[i].c.s_rate, *a_rate = g_pcm[i].c.a_rate, ok = 1;
+		break;
+	}
+	pthread_mutex_unlock(&g_pcm_mu);
+	return ok;
+}
+
+/* 1, the slot's state and its generation when writes to this handle are to be converted */
+static int pcm_conv_begin(snd_pcm_t *pcm, PcmConv *c, uint32_t *gen)
+{
+	typedef long (*F2BFn)(snd_pcm_t *, long);
+	static F2BFn f2b;
+	int off = 0, ok = 0;
+	if (!__atomic_load_n(&g_pcm_n, __ATOMIC_ACQUIRE)) return 0;
+	hot_cfg_get(&off, NULL, NULL, NULL);
+	if (off) return 0;
+	pthread_mutex_lock(&g_pcm_mu);
+	for (int i = 0; i < PCM_SLOTS; i++) {
+		if (g_pcm[i].pcm != pcm) continue;
+		if (!g_pcm[i].checked) {
+			/* the device must take S16 frames of the channel count we were told: 2 bytes x channels */
+			if (!f2b) f2b = (F2BFn)dlsym(RTLD_NEXT, "snd_pcm_frames_to_bytes");
+			long fb = f2b ? f2b(pcm, 1) : -1;
+			if (fb != (long)(2 * g_pcm[i].c.a_ch)) {
+				L("alsa convert: %p takes %ld bytes a frame, not %u - left alone", (void *)pcm, fb, 2 * g_pcm[i].c.a_ch);
+				pcm_slot_drop_locked(pcm);
+				break;
+			}
+			g_pcm[i].checked = 1;
+		}
+		*c = g_pcm[i].c, *gen = g_pcm[i].gen, ok = 1;
+		break;
+	}
+	pthread_mutex_unlock(&g_pcm_mu);
+	return ok;
+}
+
+static void pcm_conv_commit(snd_pcm_t *pcm, const PcmConv *c, uint32_t gen)
+{
+	pthread_mutex_lock(&g_pcm_mu);
+	for (int i = 0; i < PCM_SLOTS; i++) {
+		if (g_pcm[i].pcm != pcm || g_pcm[i].gen != gen) continue;
+		g_pcm[i].c.phase = c->phase, g_pcm[i].c.prev_l = c->prev_l, g_pcm[i].c.prev_r = c->prev_r;
+		g_pcm[i].c.has_prev = c->has_prev;
+		break;
+	}
+	pthread_mutex_unlock(&g_pcm_mu);
+}
+
+static alsa_sframes_t pcm_write(WriteiFn real, snd_pcm_t *pcm, const void *buf, alsa_uframes_t size)
+{
+	static PcmWaitFn waitfn;
+	PcmConv c;
+	uint32_t gen = 0;
+	if (!pcm || !buf || !size || !pcm_conv_begin(pcm, &c, &gen)) return real(pcm, buf, size);
+	if (!waitfn) waitfn = (PcmWaitFn)dlsym(RTLD_NEXT, "snd_pcm_wait");
+	alsa_sframes_t r = pcmconv_write(real, waitfn, pcm, (const int16_t *)buf, size, &c);
+	pcm_conv_commit(pcm, &c, gen);
+	return r;
+}
+
+EXPORT int snd_pcm_close(snd_pcm_t *pcm)
+{
+	typedef int (*CloseFn)(snd_pcm_t *);
+	static CloseFn real;
+	if (!real) real = (CloseFn)next("snd_pcm_close");
+	pcm_slot_drop(pcm);
+	return real ? real(pcm) : -ENOSYS;
+}
+
+EXPORT void AudioStreamSetFormat(void *stream, const ASBD *fmt)
+{
+	typedef void (*SetFmtFn)(void *, const ASBD *);
+	static SetFmtFn real;
+	if (!real) real = (SetFmtFn)next("AudioStreamSetFormat");
+	if (real) real(stream, fmt);
+	if (!stream || !fmt) return;
+	pthread_mutex_lock(&g_pcm_mu);
+	int at = -1, spare = -1;
+	for (int i = 0; i < ASTREAM_SLOTS && at < 0; i++) {
+		if (g_astream[i].stream == stream) at = i;
+		else if (spare < 0 && !g_astream[i].stream) spare = i;
+	}
+	if (at < 0) at = spare >= 0 ? spare : (int)(g_astream_rr++ % ASTREAM_SLOTS);
+	g_astream[at].stream = stream;
+	g_astream[at].rate = fmt->fmt == FMT_LPCM ? fmt->rate : 0;	/* anything but PCM: never converted */
+	g_astream[at].channels = fmt->channels;
+	g_astream[at].bits = fmt->bits;
+	pthread_mutex_unlock(&g_pcm_mu);
+}
+
+/* DeviceALSA's vtable and getters, from the library `fn` (the real AudioStreamPrepare) is in */
+static struct { int tried, ok; const void *vtable; unsigned int (*channels)(void *), (*rate)(void *); void *(*ctx)(void *); } g_dalsa;
+static int dalsa_load(void *fn)
+{
+	if (g_dalsa.tried) return g_dalsa.ok;
+	g_dalsa.tried = 1;
+	Dl_info di;
+	void *h = dladdr(fn, &di) && di.dli_fname ? dlopen(di.dli_fname, RTLD_NOW | RTLD_NOLOAD) : NULL;
+	if (h) {
+		const char *vt = dlsym(h, "_ZTV10DeviceALSA");
+		/* the framework's objects carry the process-wide definition: it must be this library's own */
+		if (vt && vt != (const char *)dlsym(RTLD_DEFAULT, "_ZTV10DeviceALSA")) vt = NULL;
+		g_dalsa.vtable = vt ? vt + 16 : NULL;	/* past offset-to-top and the type info */
+		*(void **)&g_dalsa.channels = dlsym(h, "_ZN10DeviceALSA11getChannelsEv");
+		*(void **)&g_dalsa.rate = dlsym(h, "_ZN10DeviceALSA13getSampleRateEv");
+		*(void **)&g_dalsa.ctx = dlsym(h, "AudioStreamGetContext");
+	}
+	g_dalsa.ok = g_dalsa.vtable && g_dalsa.channels && g_dalsa.rate && g_dalsa.ctx;
+	if (!g_dalsa.ok)
+		L("alsa convert: DeviceALSA not found in %s - mono prompts are left as the framework plays them",
+		  h && di.dli_fname ? di.dli_fname : "the media framework");
+	return g_dalsa.ok;
+}
+
+EXPORT int32_t AudioStreamPrepare(void *stream)
+{
+	typedef int32_t (*PrepFn)(void *);
+	static PrepFn real;
+	if (!real) real = (PrepFn)next("AudioStreamPrepare");
+	if (!real) return ERR_PARAM;
+	int32_t st = real(stream);
+	if (st != 0 || !stream || disabled() || !dalsa_load((void *)real)) return st;
+	char *ctx = g_dalsa.ctx(stream);
+	void **dev = ctx ? *(void ***)(ctx + 0x80) : NULL;	/* AudioStreamContext: the playback DeviceALSA */
+	if (!dev || ((uintptr_t)dev & 7) || (uintptr_t)dev < 0x10000 || *dev != g_dalsa.vtable) return st;
+	snd_pcm_t *pcm = *(snd_pcm_t **)((char *)dev + 0x08);	/* DeviceALSA: its handle */
+	if (!pcm) return st;
+	unsigned int a_ch = g_dalsa.channels(dev), a_rate = g_dalsa.rate(dev);
+	uint32_t s_rate = 0, s_ch = 0, s_bits = 0;
+	int want = 0, placed = 0;
+	pthread_mutex_lock(&g_pcm_mu);
+	for (int i = 0; i < ASTREAM_SLOTS; i++) {
+		if (g_astream[i].stream != stream) continue;
+		s_rate = g_astream[i].rate, s_ch = g_astream[i].channels, s_bits = g_astream[i].bits;
+		break;
+	}
+	pcm_slot_drop_locked(pcm);	/* a pooled device: whatever an earlier stream needed is over */
+	want = s_bits == 16 && (s_ch == 1 || s_ch == 2) && (a_ch == 1 || a_ch == 2) &&
+	       s_rate >= 8000 && s_rate <= 192000 && a_rate >= 8000 && a_rate <= 192000 &&
+	       ((s_ch == 1 && a_ch == 2) || s_rate != a_rate) && access(NOUPMIX_FLAG, F_OK) != 0;
+	for (int i = 0; want && i < PCM_SLOTS; i++) {
+		if (g_pcm[i].pcm) continue;
+		memset(&g_pcm[i], 0, sizeof g_pcm[i]);
+		g_pcm[i].pcm = pcm;
+		g_pcm[i].c.s_ch = s_ch, g_pcm[i].c.s_rate = s_rate, g_pcm[i].c.a_ch = a_ch, g_pcm[i].c.a_rate = a_rate;
+		g_pcm[i].gen = ++g_pcm_gen;
+		__atomic_add_fetch(&g_pcm_n, 1u, __ATOMIC_RELEASE);
+		placed = 1;
+		break;
+	}
+	pthread_mutex_unlock(&g_pcm_mu);
+	if (want)
+		L("alsa convert: stream %p (%u Hz x%u) -> device %p (%u Hz x%u)%s", stream, s_rate, s_ch, (void *)pcm, a_rate,
+		  a_ch, placed ? "" : " - no free slot, left alone");
+	return st;
+}
+
+#if CPAAC_ALSA_WRITE_HOOKS
+/* Optional ALSA write/hw_params diagnostic hooks (off by default: -DCPAAC_ALSA_WRITE_HOOKS=1). */
+static unsigned long g_wr_calls, g_wr_err, g_wr_short;
 typedef alsa_sframes_t (*AvailFn)(snd_pcm_t *);
 typedef int (*DelayFn)(snd_pcm_t *, alsa_sframes_t *);
 static void alsa_note(alsa_sframes_t r, alsa_uframes_t size, snd_pcm_t *pcm)
@@ -2673,13 +3209,17 @@ static void alsa_note(alsa_sframes_t r, alsa_uframes_t size, snd_pcm_t *pcm)
 		L("alsa: calls=%lu avail=%ld delay=%ld errors=%lu shorts=%lu", g_wr_calls, a, d, g_wr_err, g_wr_short);
 	}
 }
+#endif
+
 EXPORT alsa_sframes_t snd_pcm_writei(snd_pcm_t *pcm, const void *buf, alsa_uframes_t size)
 {
 	static WriteiFn real;
 	if (!real) real = (WriteiFn)next("snd_pcm_writei");
-	if (!real) return -38; /* -ENOSYS */
-	alsa_sframes_t r = real(pcm, buf, size);
+	if (!real) return -ENOSYS;
+	alsa_sframes_t r = pcm_write(real, pcm, buf, size);
+#if CPAAC_ALSA_WRITE_HOOKS
 	alsa_note(r, size, pcm);
+#endif
 	return r;
 }
 EXPORT alsa_sframes_t snd_pcm_mmap_writei(snd_pcm_t *pcm, const void *buf, alsa_uframes_t size)
@@ -2687,11 +3227,14 @@ EXPORT alsa_sframes_t snd_pcm_mmap_writei(snd_pcm_t *pcm, const void *buf, alsa_
 	static WriteiFn real;
 	if (!real) real = (WriteiFn)next("snd_pcm_mmap_writei");
 	if (!real) return snd_pcm_writei(pcm, buf, size);
-	alsa_sframes_t r = real(pcm, buf, size);
+	alsa_sframes_t r = pcm_write(real, pcm, buf, size);
+#if CPAAC_ALSA_WRITE_HOOKS
 	alsa_note(r, size, pcm);
+#endif
 	return r;
 }
 
+#if CPAAC_ALSA_WRITE_HOOKS
 /* ALSA parameter hooks: log (and optionally override) the period/buffer/resampling DeviceALSA asks
  * for. The pops are output-side; a larger buffer or a different resampling mode is the A/B
  * candidate. Config: /run/iap2bt/cpaac.alsa with period_us=, buffer_us=, resample= (0/1). */
@@ -2700,7 +3243,7 @@ static int alsa_cfg(const char *key, long *out) { return conf_get(CPAAC_RUNDIR "
 EXPORT int snd_pcm_hw_params_set_period_time_near(snd_pcm_t *pcm, void *params, unsigned int *val, int *dir)
 {
 	static HwTimeFn real;
-	if (!real) real = (HwTimeFn)next("snd_pcm_hw_params_set_period_time_near");
+	if (!real) real = (HwTimeFn)next_alsa_rc4("snd_pcm_hw_params_set_period_time_near", "__snd_pcm_hw_params_set_period_time_near");
 	if (!real) return -38;
 	unsigned int want = val ? *val : 0;
 	long ov;
@@ -2713,7 +3256,7 @@ EXPORT int snd_pcm_hw_params_set_period_time_near(snd_pcm_t *pcm, void *params, 
 EXPORT int snd_pcm_hw_params_set_buffer_time_near(snd_pcm_t *pcm, void *params, unsigned int *val, int *dir)
 {
 	static HwTimeFn real;
-	if (!real) real = (HwTimeFn)next("snd_pcm_hw_params_set_buffer_time_near");
+	if (!real) real = (HwTimeFn)next_alsa_rc4("snd_pcm_hw_params_set_buffer_time_near", "__snd_pcm_hw_params_set_buffer_time_near");
 	if (!real) return -38;
 	unsigned int want = val ? *val : 0;
 	long ov;
