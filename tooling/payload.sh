@@ -123,6 +123,16 @@ stamp(){ echo "@ $(cut -d' ' -f1 /proc/uptime 2>/dev/null) $*" >>"$L"; }
 if [ "${NDG_RT:-0}" = 1 ]; then stamp "payload continues from RAM ($CODE)"
 else
 stamp "payload start (launcher: ${NDG_LAUNCHER:-sinon/eris?})"   # SCOURGE/usb2root set NDG_LAUNCHER; SINON and ERIS run payload.sh directly and do not (detected by footprint later, line ~438)
+# Where the boot time goes BEFORE this line (read-only, once per plug, in the background): how the launcher's unit is
+# ordered in the car's boot, and when the kernel saw and mounted the stick (seconds since boot; no serial lines).
+if [ "${NDG_RT:-0}" != 1 ] && [ "${NDG_SWITCHED:-0}" != 1 ]; then
+  ( { echo "launcher unit (ordering lines only):"
+      for _u in sinon eris; do [ -f "/etc/systemd/system/$_u.service" ] && { echo "[$_u.service]"; grep -E '^(After|Before|Wants|Requires|RequiresMountsFor|DefaultDependencies|Type|WantedBy|Condition[A-Za-z]*)=' "/etc/systemd/system/$_u.service"; }; done
+      echo "stick in the kernel log:"
+      dmesg 2>/dev/null | grep -iE 'usb [0-9]+-[0-9.]+: new |usb-storage|Attached SCSI|sd[a-z]: sd[a-z][0-9]|FAT-fs' | grep -vi serial | head -n 12
+      echo "this line: uptime $(cut -d' ' -f1 /proc/uptime 2>/dev/null) s"
+    } > "$OUT/boot_entry.txt" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+fi
 ( while :; do sleep 5; sync 2>/dev/null; done ) & SYNCPID=$!   # flush USB every 5s so a pulled stick loses <=5s of output
 # a new plug: the stick is back (logging on again); where modules find the stick and how to tell it is still there
 rm -f /tmp/.ndg_nousb; echo "$HERE" > /tmp/.ndg_stick_dir; echo "$STICK_MNT" > /tmp/.ndg_stick_mnt
