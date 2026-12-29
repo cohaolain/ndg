@@ -137,10 +137,8 @@ fi
 # a new plug: the stick is back (logging on again); where modules find the stick and how to tell it is still there
 rm -f /tmp/.ndg_nousb; echo "$HERE" > /tmp/.ndg_stick_dir; echo "$STICK_MNT" > /tmp/.ndg_stick_mnt
 fi
-# The car's busybox has NO `timeout` applet -> a no-op fallback would make EVERY T call un-capped, so one
-# blocking command (e.g. dbus-send --print-reply to a non-answering dest) stalls the whole payload. Shell watchdog instead.
-if command -v timeout >/dev/null 2>&1; then T(){ _t=$1; shift; timeout "$_t" "$@"; }
-else T(){ _t=$1; shift; "$@" & _tp=$!; ( sleep "$_t"; kill -9 "$_tp" 2>/dev/null ) >/dev/null 2>&1 & _tw=$!; wait "$_tp" 2>/dev/null; _tr=$?; { kill "$_tw"; wait "$_tw"; } >/dev/null 2>&1; return "$_tr"; }; fi   # reap the killed watchdog under a redirect: no "Terminated (sleep ...; kill -9 ...)" job notice in the logs
+# Shared with module scripts: keep startup and feature timeouts identical.
+. "$CODE/modules/_timeout.sh"
 sec(){ echo "" >>"$L"; echo "===== $1  [$(ts) up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)] =====" >>"$L"; [ "${2:-}" = nosync ] || sync 2>/dev/null; }   # sync = flush USB each section so an unplug can't truncate the log/outputs
 # (nosync: a deadline section. sync flushes EVERY filesystem; at boot it blocked ~17 s before the hub bind on-car. The
 # 5 s sync loop above still bounds what an unplug can lose.)
@@ -157,7 +155,7 @@ NDG_BUILT=$(sed -n 's/^NDG_BUILT=\([0-9-]*\)$/\1/p' "$BCF" 2>/dev/null | head -n
 NDG_DEBUG=$(sed -n 's/^NDG_DEBUG=\([01]\)$/\1/p' "$BCF" 2>/dev/null | head -n 1); NDG_DEBUG=${NDG_DEBUG:-1}
 NDG_FEATURES=$(sed -n 's/^NDG_FEATURES=\([a-z0-9 -]*\)$/\1/p' "$BCF" 2>/dev/null | head -n 1); [ -n "$NDG_FEATURES" ] || NDG_FEATURES=all
 feat(){ case " $NDG_FEATURES " in *" $1 "*|*" all "*) return 0;; esac; return 1; }
-echo "build: ${NDG_NAME:-?} ($NDG_BUILD) ver=${NDG_VER:-?} built=${NDG_BUILT:-?} debug_labels=$NDG_DEBUG modules: $NDG_FEATURES" >>"$L"
+echo "build: ${NDG_NAME:-?} ($NDG_BUILD) ver=${NDG_VER:-?} built=${NDG_BUILT:-?} debug_labels=$NDG_DEBUG timeout_rev=$(ndg_timeout_revision) modules: $NDG_FEATURES" >>"$L"
 # ---- STICK CHECK: is every file of this build here? (ndg-files.lst, written by ndgbuild.py; names only, never executed.)
 # An update that was cut short (stick pulled before the write finished) leaves scripts missing or empty: modules then
 # fail one by one with odd errors. Say so once, here, and on the hub's Info page. Existence only: no file is read.

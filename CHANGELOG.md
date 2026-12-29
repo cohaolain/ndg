@@ -273,6 +273,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Timeout fallback cleanup:** on units without a `timeout` command, successful calls now cancel and reap their
+  deadline sleeper. Expired calls stop their isolated command group, including descendants that stay in that group.
+  The fallback requires `setsid` and verifies its own process group/session through `/proc` before running the target;
+  missing or unverifiable isolation returns 125. The existing `timeout` command path is unchanged.
+  Both payload startup and module scripts use the same packaged helper. Their existing startup logs report
+  `timeout_rev=20261230.1`, a helper revision rather than a firmware release version.
 - **Head unit close to frozen after changing an Android Auto setting with a USB phone connected** (EV6 with a wireless
   adapter in the USB port, **konwin**, #8): NDG restarted the projection app to apply the change, the restarted app never
   took the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s

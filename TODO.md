@@ -1,5 +1,17 @@
 # NDG: open engineering (reverse engineering needed)
 
+## Timeout fallback cleanup (2026-12-30)
+
+- Done: reap the deadline sleeper after successful commands; stop the verified isolated command group on expiry.
+- Done: preserve command exit statuses and the existing `timeout` command path; refuse unverified isolation before
+  starting the target. Deliberately detached processes are outside the timeout group.
+- Done: use one shared packaged helper from payload startup and modules; expose helper revision 20261230.1 in
+  both existing startup logs.
+- Tests: `python3 tooling/modules/test_timeout_fallback.py --shell sh` and `--shell dash` cover success, rapid
+  completion, descendant cancellation, exit statuses, unavailable isolation, invalid duration, the existing path,
+  both entry points, packaged/RAM paths, and startup revision logging.
+- In progress: independent review. No vehicle commands, firmware builds, commits, or pushes were performed.
+
 ## Wireless projection AP country
 
 The AP country override is documented and host-tested. Confirm on more non-Portugal vehicles whether selecting the

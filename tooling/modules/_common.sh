@@ -34,10 +34,8 @@ ndg_lopri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:-15}" -p $$ >/d
 # nice 0. ndg_hipri lifts this shell (and what it starts) to nice -10; ndg_nopri puts it back. Scheduling only.
 ndg_hipri(){ command -v renice >/dev/null 2>&1 && renice -n "${1:--10}" -p $$ >/dev/null 2>&1; }
 ndg_nopri(){ command -v renice >/dev/null 2>&1 && renice -n 0 -p $$ >/dev/null 2>&1; }
-# car busybox has NO `timeout` applet -> shell-watchdog fallback so T actually caps (a no-op would let a
-# blocking call hang the whole module/payload). See payload.sh for the rationale.
-if command -v timeout >/dev/null 2>&1; then T(){ _t=$1; shift; timeout "$_t" "$@"; }
-else T(){ _t=$1; shift; "$@" & _tp=$!; ( sleep "$_t"; kill -9 "$_tp" 2>/dev/null ) >/dev/null 2>&1 & _tw=$!; wait "$_tp" 2>/dev/null; _tr=$?; { kill "$_tw"; wait "$_tw"; } >/dev/null 2>&1; return "$_tr"; }; fi   # reap the killed watchdog under a redirect: no "Terminated (sleep ...; kill -9 ...)" job notice in the logs
+# Shared with payload.sh: one timeout policy, including the no-applet fallback.
+. "$NDG_MODS/_timeout.sh"
 # flush the logs to the stick WITHOUT waiting: `sync` flushes every filesystem, and on a busy boot (or while the stick is
 # being written) it blocked 20-35 s per call - wireless AA sat in it after its S3/S5/S6 headers. One background sync at a
 # time (coalesced across modules); the kernel writes the rest back on its own within ~30 s anyway.
@@ -73,7 +71,7 @@ while IFS='|' read -r _src _addr; do
 done < "$_scf"
 rm -f "$_scf" 2>/dev/null
 fi
-echo "== module $MOD  start=$(ts)  uid=$(id -u) ==" > "$L"
+echo "== module $MOD  start=$(ts)  uid=$(id -u) timeout_rev=$(ndg_timeout_revision) ==" > "$L"
 # connman persists to /var/lib/connman == /rw_data/var/lib/connman (PERSISTENT p11). A `connmanctl
 # tether wifi on` would save the SoftAP SSID/passphrase AND set Tethering=true (auto-starts the hotspot
 # on EVERY future boot). Any module that touches connman tether/profiles MUST call this FIRST: it shadows
