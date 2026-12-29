@@ -18,6 +18,8 @@
 #   toggle  the Wi-Fi / SSH page's button (wifi-dual.sh): up if absent, else down.
 # RAM-only: /tmp/.ndg_dual_*, one interface, iptables rules removed by `down`. Reboot = nothing left.
 NDG_NO_SBUS=1; . "$(dirname "$0")/../_common.sh"
+. "$NDG_MODS/_watcher.sh"
+ndg_watcher_configure /tmp/.ndg_dual_watch "$0" 1 watch || exit 1
 NDG_HW_LIB=1; . "$NDG_DIR/_home_wifi.sh"; NDG_HW_LIB=0
 W=/tmp/.ndg; BIN="$NDG_CODE/bin"; [ -d "$BIN" ] || BIN="$NDG_CODE"; HERE="$USB_ROOT"; mkdir -p "$W"
 AA_STOPF=/tmp/.ndg_aa_stop; [ -f "$NDG_MODS/android-auto/_aa_state.sh" ] && . "$NDG_MODS/android-auto/_aa_state.sh"
@@ -132,21 +134,28 @@ down(){
   say "second link down ($I removed)"
 }
 
+# An explicit off must join the supervisor first; otherwise its next five-second
+# pass recreates the interface we just removed. Internal watch cleanup uses down
+# directly, and never sends a signal to itself or changes the projection AP.
+wifi_dual_stop(){
+  ndg_watcher_stop || { say "REFUSED: second-link supervisor has not stopped; try again"; return 1; }
+  down
+}
+
 status(){
   echo "wlan0 : $(type_of $W0) $(ip4 $W0)"
   echo "wlan1 : $( [ -d /sys/class/net/$I ] && echo "$(type_of $I) $(ip4 $I) wpa_state=$(wstate wpa_state)" || echo absent)"
-  echo "watch : $(_w=$(cat /tmp/.ndg_dual_watch.pid 2>/dev/null); [ -n "$_w" ] && [ -d "/proc/$_w" ] && echo "supervisor running (pid $_w)" || echo "not running")"
+  echo "watch : $(_w=""; read -r _w _v 2>/dev/null < /tmp/.ndg_dual_watch.pid; ndg_watcher_pid_matches "$_w" && echo "supervisor running (pid $_w)" || echo "not running")"
   echo "ssh   : $( [ -n "$(ip4 $I)" ] && echo "ssh root@$(ip4 $I)" || echo "only with the second link up, or on Home Wi-Fi + SSH")"
 }
 
 # Keep the home link while the hotspot is up. Exits when the hotspot goes, on wireless AA's stop flag, or after 5 failures,
 # so the Wi-Fi switch (home) is never fought.
 watch(){
-  pidf=/tmp/.ndg_dual_watch.pid
-  _o=$(cat "$pidf" 2>/dev/null)
-  if [ -n "$_o" ] && [ "$_o" != $$ ] && [ -d "/proc/$_o" ] && { tr '\0' ' ' <"/proc/$_o/cmdline"; } 2>/dev/null | grep -q '_wifi_dual.sh watch'; then
-    say "supervisor already running (pid $_o)"; return 0; fi
-  echo $$ > "$pidf"
+  trap 'ndg_watcher_release' EXIT
+  trap 'exit 0' HUP INT TERM
+  ndg_watcher_claim; _rc=$?
+  case "$_rc" in 0) ;; 1) say "supervisor already running"; return 0;; *) say "REFUSED: cannot safely claim supervisor ownership"; return 1;; esac
   say "supervisor start (pid $$): keep $I on the home network while $W0 is the hotspot"
   fails=0; seen=0; waited=0; settle=-1
   while :; do
@@ -174,7 +183,7 @@ watch(){
     esac
     sleep 5
   done
-  rm -f "$pidf"
+  ndg_watcher_release
 }
 
 [ "${WIFI_DUAL_LIB:-0}" = 1 ] && return 0   # sourced by a host test: functions only
@@ -182,7 +191,7 @@ case "${1:-status}" in
   status) status ;;
   up|down|watch|toggle) [ "$(sed -n 's/^DEBUG_TOOLS=\([0-9]*\).*/\1/p' /tmp/.ndg_settings.conf 2>/dev/null | head -n 1)" = 1 ] || [ "$1" = down ] || {
             say "REFUSED: developer tools are off (NDG Settings > Developer tools)"; finish 2; }
-          case "$1" in up) up;; down) down;; watch) watch;; toggle) if [ -d "/sys/class/net/$I" ]; then down; else up; fi;; esac
+          case "$1" in up) up;; down) wifi_dual_stop;; watch) watch;; toggle) if [ -d "/sys/class/net/$I" ]; then wifi_dual_stop; else up; fi;; esac
           finish $? ;;
   *) echo "usage: _wifi_dual.sh up|down|watch|toggle|status"; exit 2 ;;
 esac

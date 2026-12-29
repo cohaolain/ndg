@@ -1,5 +1,15 @@
 # NDG: open engineering (reverse engineering needed)
 
+## Watcher lifecycle reliability (2026-12-30)
+
+- Done: atomic single-owner AA status / second-link watchers; bounded replacement requiring an exact trusted path
+  and recorded process start time. Unverifiable PID-only legacy records refuse destructive replacement.
+- Done: explicit second-link Off joins its supervisor before interface teardown and leaves the projection AP alone.
+- Tests: `python3 tooling/modules/test_watcher_lifecycle.py --shell sh` and `--shell dash` cover concurrent/stale
+  ownership, legacy reuse/replacement/refusal, unrelated same-basename scripts, PID reuse, stop timeout, foreign
+  locks, Off, and packaged helper paths.
+- Pending: release assembly and vehicle validation. Independent review and host fixtures passed; not exercised on a vehicle.
+
 ## Wireless projection AP country
 
 The AP country override is documented and host-tested. Confirm on more non-Portugal vehicles whether selecting the

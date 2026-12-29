@@ -273,6 +273,12 @@ hub's Info page and in `session.log`: the tag, plus the commits since it and the
 
 #### Fixed
 
+- **Duplicate Android Auto status watchers:** simultaneous launches now share one atomic owner, with bounded
+  replacement verified against the exact trusted script path and recorded process start time. Older PID-only
+  records can be reused but refuse destructive replacement when their identity cannot be established.
+  The session watcher version is now 4.
+- **Second Wi-Fi link turns itself back on after Off:** explicit down / toggle-off now stops and joins its supervisor
+  before removing wlan1, while leaving the projection hotspot running. Host-tested; no vehicle changes were made.
 - **Head unit close to frozen after changing an Android Auto setting with a USB phone connected** (EV6 with a wireless
   adapter in the USB port, **konwin**, #8): NDG restarted the projection app to apply the change, the restarted app never
   took the USB phone back, and the home screen's requests to show Android Auto then timed out one after another (10 s

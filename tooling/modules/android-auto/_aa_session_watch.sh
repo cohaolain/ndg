@@ -14,17 +14,18 @@
 #   since_epoch = when <type> last changed; wl_since = when <wl> last changed; updated_epoch = last write (> 60 s = stale).
 # Old 3-field readers keep working (fields 4-5 are appended).
 # Read-only: /proc, /tmp, /run. Runs until killed or a reboot (one per boot; a newer version replaces an older one).
-VER=3   # 3: wired needs a phone in AOA mode (an older watcher from a previous plug is replaced)
+VER=4   # 4: atomic lifetime ownership; refuse unverified legacy replacement
 . "$(dirname "$0")/_aa_state.sh"
+. "$(dirname "$0")/../_watcher.sh"
 F=/tmp/.ndg_aa_session; prev=""; since=0; last=0; wprev=""; wsince=0
 # one watcher per boot (payload.sh and the wireless module may both start it). Same version running -> exit; an older one
-# (a previous plug's build) is replaced so the page gets the fields it expects.
-_o=""; _ov=""; read -r _o _ov _x 2>/dev/null < "$F.pid"
-if [ -n "$_o" ] && [ "$_o" != $$ ] && tr '\0' ' ' 2>/dev/null <"/proc/$_o/cmdline" | grep -q _aa_session_watch; then
-  [ "$_ov" = "$VER" ] && exit 0
-  kill "$_o" 2>/dev/null
-fi
-echo "$$ $VER" > "$F.pid"
+# (a previous plug's build) is replaced only with a verified start record.
+# Unpinned legacy records need a clean reboot or separately verified stop.
+ndg_watcher_configure "$F" "$0" "$VER" || exit 1
+trap 'ndg_watcher_release' EXIT
+trap 'exit 0' HUP INT TERM
+ndg_watcher_claim; _rc=$?
+case "$_rc" in 0) ;; 1) exit 0;; *) echo "AA session watcher: cannot safely claim ownership" >&2; exit 1;; esac
 STAT=/tmp/.ndg_aa_status
 # This is a pure status poll (grep over /proc/net/tcp + /proc/<pid>/maps every 3 s) feeding the hub page, not a log and
 # not in any time-critical path: drop it below the UI / audio / AppProjection so it never competes for a core while a
@@ -67,4 +68,3 @@ while :; do # : keeps running when the stick is pulled (a status for the hub, no
   [ $((now - last)) -ge 30 ] && { echo "$t $since $now $wl $wsince" > "$F.new" && mv -f "$F.new" "$F"; last=$now; }
   sleep 3
 done
-rm -f "$F" "$F.pid"
